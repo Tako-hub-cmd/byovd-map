@@ -23,15 +23,17 @@
 
 using namespace byovd;
 
+namespace byovd {
 namespace nt {
     uint64_t find_ntoskrnl_base(IPrimitive&);
+}
 }
 
 // ----------------------------------------------------------------
 // Test 1: Read MZ at ntoskrnl base
 // ----------------------------------------------------------------
 static bool test_mz_read(IPrimitive& prim) {
-    uint64_t kbase = nt::find_ntoskrnl_base(prim);
+    uint64_t kbase = byovd::nt::find_ntoskrnl_base(prim);
     if (!kbase) {
         std::cerr << "[probe] test_mz: cannot locate ntoskrnl base\n";
         return false;
