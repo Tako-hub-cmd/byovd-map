@@ -1,0 +1,20 @@
+# SDI pack — large binary corpus, never commit
+corpus/sdi_pack/
+
+# SQLite DB (may contain sensitive paths/hashes)
+db/
+
+# Build artifacts
+mapper/build/
+payload/build/
+harness/build/
+*.obj *.pdb *.ilk *.exp *.lib *.exe *.sys
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Findings evidence archives
+findings/**/*.zip
+findings/**/*.dmp

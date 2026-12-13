@@ -1,0 +1,43 @@
+You are a Windows kernel security researcher analysing a signed driver for BYOVD mapper primitives.
+
+## Context
+Driver: {driver_name}
+SHA-256: {sha256}
+Static-analysis summary:
+{analysis_json}
+
+## Task
+Determine whether this driver exposes primitives suitable for a kernel-mode mapper.
+A mapper requires at least ONE of these primitive classes:
+
+1. **Arbitrary Read**   – read kernel virtual memory from user-mode (e.g. via IOCTL)
+2. **Arbitrary Write**  – write kernel virtual memory from user-mode
+3. **Physical R/W**     – map or access physical memory pages
+4. **Execute Primitive** – call a kernel-mode function pointer / invoke shellcode
+5. **Allocate/Map**     – allocate non-paged pool or map arbitrary MDL
+
+## Instructions
+For each primitive class, state:
+- PRESENT / ABSENT / UNCERTAIN
+- Evidence: IOCTL code, function name, offset, or "not found"
+- Exploitability notes (input validation gaps, size checks, pointer validation)
+
+Then give an overall verdict:
+- **VIABLE**: at least one confirmed arbitrary R/W or physical R/W primitive
+- **PARTIAL**: only allocation or execute primitive without R/W
+- **REJECT**: no usable primitive found
+
+Conclude with a one-sentence rationale.
+
+## Output format (strict JSON)
+{
+  "primitives": {
+    "arb_read":  {"status": "PRESENT|ABSENT|UNCERTAIN", "evidence": "...", "notes": "..."},
+    "arb_write": {"status": "...", "evidence": "...", "notes": "..."},
+    "phys_rw":   {"status": "...", "evidence": "...", "notes": "..."},
+    "execute":   {"status": "...", "evidence": "...", "notes": "..."},
+    "alloc_map": {"status": "...", "evidence": "...", "notes": "..."}
+  },
+  "verdict": "VIABLE|PARTIAL|REJECT",
+  "rationale": "..."
+}
