@@ -1,0 +1,115 @@
+rules:
+  - id: ghidra-mmmapiospace-user-controlled
+    languages: [c]
+    severity: ERROR
+    message: >
+      MmMapIoSpace called with parameters derived from user input.
+      This can allow a user-mode attacker to map arbitrary physical
+      memory into kernel virtual space, bypassing all protections.
+    metadata:
+      vuln_class: "Physical Memory R/W"
+      cwe: "CWE-119"
+      exploitability: "CRITICAL"
+    pattern: |
+      MmMapIoSpace(..., ..., ...);
+
+  - id: ghidra-zwmapviewofsection-physmem
+    languages: [c]
+    severity: ERROR
+    message: >
+      ZwMapViewOfSection used to map a section object. If the
+      section is \Device\PhysicalMemory and offset/size come from
+      user input, this gives arbitrary physical memory read/write.
+    metadata:
+      vuln_class: "Physical Memory R/W"
+      cwe: "CWE-119"
+      exploitability: "CRITICAL"
+    pattern: |
+      ZwMapViewOfSection(...);
+
+  - id: ghidra-rtlcopymemory-user-length
+    languages: [c]
+    severity: ERROR
+    message: >
+      RtlCopyMemory/memcpy with length potentially derived from
+      user-controlled IOCTL input buffer. Classic buffer overflow
+      if the destination is a fixed-size kernel buffer.
+    metadata:
+      vuln_class: "Arbitrary Kernel Memory R/W"
+      cwe: "CWE-120"
+      exploitability: "HIGH"
+    patterns:
+      - pattern-either:
+          - pattern: memcpy($DST, $SRC, $LEN);
+          - pattern: RtlCopyMemory($DST, $SRC, $LEN);
+          - pattern: memmove($DST, $SRC, $LEN);
+
+  - id: ghidra-irp-buffer-derived-write
+    languages: [c]
+    severity: ERROR
+    message: >
+      Write through a pointer derived from the IRP SystemBuffer (offset 0x18).
+      If the user controls both the destination pointer and the value, this
+      is a write-what-where primitive.
+    metadata:
+      vuln_class: "Arbitrary Kernel Memory R/W"
+      cwe: "CWE-822"
+      exploitability: "HIGH"
+    # the offset is compared rather than written into the pattern: an ellipsis
+    # is not a valid operand of a binary expression, so `*(... + 0x18)` parses
+    # and then matches nothing at all. Binding the base and the offset to
+    # metavariables also sees through the cast ghidra emits, so both
+    # `*(longlong *)(param_2 + 0x18)` and `*(param_2 + 0x18)` are recognised.
+    #
+    # The write has to be through the buffer that was read, not through any
+    # pointer that happens to follow it, or the rule reports every write in the
+    # dispatch routine and none of them is the one its message describes.
+    patterns:
+      - pattern: |
+          $BUF = *($BASE + $OFF);
+          ...
+          *$BUF = ...;
+      - metavariable-comparison:
+          metavariable: $OFF
+          comparison: $OFF == 0x18
+
+  - id: ghidra-mmcopyvirtualmemory
+    languages: [c]
+    severity: ERROR
+    message: >
+      MmCopyVirtualMemory called, enabling arbitrary cross-process memory
+      read/write if source/dest process and addresses come from user input.
+    metadata:
+      vuln_class: "Arbitrary Kernel Memory R/W"
+      cwe: "CWE-119"
+      exploitability: "CRITICAL"
+    pattern: |
+      MmCopyVirtualMemory(...);
+
+  - id: ghidra-mmcopymemory
+    languages: [c]
+    severity: ERROR
+    message: >
+      MmCopyMemory called with potentially user-controlled address/size,
+      enabling arbitrary kernel memory reads.
+    metadata:
+      vuln_class: "Arbitrary Kernel Memory R/W"
+      cwe: "CWE-119"
+      exploitability: "CRITICAL"
+    pattern: |
+      MmCopyMemory(...);
+
+  - id: ghidra-pslookup-keattach-chain
+    languages: [c]
+    severity: ERROR
+    message: >
+      PsLookupProcessByProcessId followed by KeStackAttachProcess. Classic
+      process manipulation primitive for cross-process memory operations.
+    metadata:
+      vuln_class: "Process Manipulation"
+      cwe: "CWE-284"
+      exploitability: "HIGH"
+    pattern: |
+      PsLookupProcessByProcessId(...);
+      ...
+      KeStackAttachProcess(...);

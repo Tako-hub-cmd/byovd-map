@@ -1,0 +1,88 @@
+name: byovd-loldrivers
+description: BYOVD kernel driver vulnerability research pipeline
+version: "2.0"
+
+model: ${DEEPZERO_MODEL:-claude-code}
+
+report:
+  title: BYOVD candidate driver review
+  entity: driver
+  classification_key: classification
+  vulnerable_when: [vulnerable]
+  safe_when: [safe]
+  columns:
+    - semgrep_scanner.finding_count
+    - decompile.device_on_load_path
+    - discover.priority_score
+    - decompile.function_count
+    - discover.dangerous_imports
+
+settings:
+  work_dir: deepzero/work
+  max_workers: 4
+  processors_dir: deepzero/processors
+
+stages:
+  # discover PE files in sdi_pack corpus
+  - name: discover
+    processor: pe_ingest/pe_ingest.py
+    config:
+      extensions: [".sys"]
+      recursive: true
+      subsystem_filter: [1]
+      subdirs:
+        - DP_System
+
+  # filter to kernel drivers with IOCTL attack surface + dedup
+  - name: kernel_filter
+    processor: metadata_filter
+    config:
+      require:
+        is_kernel_driver: true
+        has_ioctl_surface: true
+      dedup_field: sha256
+
+  # exclude drivers already in the loldrivers.io database
+  - name: loldrivers_filter
+    processor: loldrivers_filter/loldrivers_filter.py
+
+  # decompile with ghidra
+  - name: decompile
+    processor: ghidra_decompile/ghidra_decompile.py
+    parallel: 0
+    timeout: 600
+    config:
+      strategy: extract_dispatch.py
+      max_functions: 60
+      max_depth: 4
+      ghidra_install_dir: C:\tools\ghidra_12.2_PUBLIC
+      java_home: ${JAVA_HOME:-}
+
+  # semgrep batch scan
+  - name: semgrep_scanner
+    processor: semgrep_scanner/semgrep_scanner.py
+    config:
+      min_findings: 1
+      rules_dir: deepzero/pipeline/rules
+      batch_size: 200
+
+  # rank by findings count
+  - name: rank_by_findings
+    processor: top_k
+    config:
+      metric_path: "semgrep_scanner.finding_count"
+      keep_top: 0
+      sort_order: desc
+
+  # LLM deep analysis — requires ANTHROPIC_API_KEY or 'claude' CLI in PATH
+  # Uncomment and set DEEPZERO_MODEL=claude-sonnet-5-5 to enable
+  # - name: assess
+  #   processor: generic_llm
+  #   parallel: 4
+  #   on_failure: skip
+  #   config:
+  #     prompt: deepzero/pipeline/assessment.j2
+  #     output_file: assessment.md
+  #     classify_by: "\\[VULNERABLE\\]|\\[SAFE\\]"
+  #     max_context_tokens: 900000
+  #     max_retries: 3
