@@ -1,9 +1,17 @@
-# Pinned tool versions — update this file whenever a dependency is upgraded.
-# Format: tool=version  # source / download note
+# Pinned tool versions — byovd-map
+# Update when upgrading; CI checks these.
 
-python=3.12.9              # winget install Python.Python.3.12
-cmake=3.28.6               # winget install Kitware.CMake
-wdk=10.0.26100.0           # Windows 11 24H2 WDK
-phnt=main@PINNED_COMMIT    # https://github.com/winsiderss/phnt  — pin commit after test
-deepzero=0.9.3             # internal / replace with actual tool name+version
-pe-sieve=0.3.9             # https://github.com/hasherezade/pe-sieve
+python=3.12.10
+cmake=3.31.6          # from VS2022 BuildTools (C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\...)
+wdk=10.0.26100.0
+phnt=main             # git submodule vendor/phnt (winsiderss/systeminformer)
+pe-sieve=0.3.9        # C:\tools\pe-sieve64.exe
+sqlite3=3.47.2        # C:\tools\sqlite\sqlite3.exe
+capstone=5.0.9        # pip
+lief=1.0.0            # pip
+pefile=2024.8.26      # pip
+requests=2.34.2       # pip
+tqdm=4.70.1           # pip
+
+# deepzero=0.9.3 — REPLACED by pipeline/static_analysis.py (pefile + capstone)
+# pe-sieve used in harness/e2e.ps1 for post-load memory scan
