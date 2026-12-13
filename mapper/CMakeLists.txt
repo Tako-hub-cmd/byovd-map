@@ -3,15 +3,28 @@ project(byovd_mapper LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-# phnt — Windows NT headers (clone to vendor/phnt or set PHNT_DIR)
+# phnt — Windows NT headers.
+# Clone: git clone https://github.com/winsiderss/systeminformer vendor/phnt
+# and point PHNT_DIR here, or set via -DPHNT_DIR= on cmake command line.
 if(NOT DEFINED PHNT_DIR)
   set(PHNT_DIR "${CMAKE_SOURCE_DIR}/../vendor/phnt")
 endif()
 
+# Suppress noisy phnt/MSVC warnings
+add_compile_options(/W3 /WX- /wd4200 /wd4201 /wd4214)
+# Deterministic builds, security flags
+add_compile_options(/GS /sdl- /Gy)
+add_link_options(/DYNAMICBASE /NXCOMPAT)
+
+# ----------------------------------------------------------------
+# byovd_mapper — static library (primitive interface + implementations)
+# ----------------------------------------------------------------
 add_library(byovd_mapper STATIC
   src/pe_map.cpp
   src/nt.cpp
+  src/make_adapter.cpp
 )
 
 target_include_directories(byovd_mapper PUBLIC
@@ -19,13 +32,14 @@ target_include_directories(byovd_mapper PUBLIC
   ${PHNT_DIR}/
 )
 
-# Suppress warnings from phnt headers
-target_compile_options(byovd_mapper PRIVATE /W3 /WX-)
+target_link_libraries(byovd_mapper PUBLIC
+  psapi.lib
+)
 
-# Adapters — add one source file per supported driver here
-# target_sources(byovd_mapper PRIVATE src/adapters/xxxxxxxx_drivername.cpp)
-
-# Probe binary (used by harness/probe.cpp)
+# ----------------------------------------------------------------
+# probe — P8 acceptance test binary
+# ----------------------------------------------------------------
 add_executable(probe ../harness/probe.cpp)
+
 target_link_libraries(probe PRIVATE byovd_mapper)
 target_include_directories(probe PRIVATE src/)

