@@ -43,23 +43,31 @@ if (-not $SigntoolPath -or -not (Test-Path $SigntoolPath)) {
 }
 Write-Host "[check_sigs] signtool: $SigntoolPath"
 
-# Load SQLite via Python (no CLI needed)
+# Load SQLite via Python using a temp script file to avoid quoting issues
 function Invoke-Sql {
     param([string]$Sql, [switch]$Query)
-    $py = @"
-import sqlite3, json, sys
-con = sqlite3.connect(r'$DbPath')
+    $tmpFile = [System.IO.Path]::GetTempFileName() + ".py"
+    $isQuery = if ($Query) { "True" } else { "False" }
+    # Write Python script with the SQL embedded as a raw string assignment
+    $sqlEscaped = $Sql -replace '\\', '\\\\' -replace '"', '\"'
+    @"
+import sqlite3, json
+con = sqlite3.connect(r"$DbPath")
 con.row_factory = sqlite3.Row
-cur = con.execute('''$Sql''')
-if '$Query' == 'True':
+cur = con.execute("$sqlEscaped")
+if $isQuery:
     rows = [dict(r) for r in cur.fetchall()]
     print(json.dumps(rows))
 else:
     con.commit()
 con.close()
-"@
-    if ($Query) { python -c $py | ConvertFrom-Json }
-    else        { python -c $py }
+"@ | Set-Content -Path $tmpFile -Encoding UTF8
+    try {
+        if ($Query) { python $tmpFile | ConvertFrom-Json }
+        else        { python $tmpFile }
+    } finally {
+        Remove-Item $tmpFile -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # Fetch candidates

@@ -2,8 +2,6 @@ name: byovd-loldrivers
 description: BYOVD kernel driver vulnerability research pipeline
 version: "2.0"
 
-model: ${DEEPZERO_MODEL:-claude-code}
-
 report:
   title: BYOVD candidate driver review
   entity: driver
