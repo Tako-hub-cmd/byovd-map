@@ -10,7 +10,7 @@ Writes corpus/wu_catalog/analysis/<sha8>.json per driver
 Usage:
     python pipeline/run_deepzero.py [--workers 4]
 
-P3 gate: at least one driver with ≥ 2 primitive classes PRESENT.
+P3 gate: at least one driver with >= 2 primitive classes PRESENT.
 """
 
 import json
@@ -32,7 +32,7 @@ ANALYSIS_DIR = WU_DIR / "analysis"
 def _process(driver: dict) -> dict:
     sha256 = driver.get("sha256", "")
     filename = driver.get("filename", driver.get("path", ""))
-    path = pathlib.Path(filename) if pathlib.Path(filename).is_absolute() else SDI_DIR / filename
+    path = pathlib.Path(filename) if pathlib.Path(filename).is_absolute() else CORPUS_ROOT / filename
     out_file = ANALYSIS_DIR / f"{sha256[:8]}.json"
 
     if out_file.exists():
@@ -68,7 +68,7 @@ def main() -> None:
         sys.exit(1)
 
     ANALYSIS_DIR.mkdir(parents=True, exist_ok=True)
-    drivers = json.loads(CANDIDATES.read_text()).get("drivers", [])
+    drivers = json.loads(CANDIDATES.read_bytes()).get("drivers", [])
     print(f"[run_deepzero] Analysing {len(drivers)} drivers with {args.workers} workers…")
 
     ok = timeout_err = error = cached = viable = 0
@@ -87,7 +87,7 @@ def main() -> None:
                 error += 1
 
     print(f"[run_deepzero] ok={ok} cached={cached} error={error}")
-    print(f"[run_deepzero] P3 gate: {viable} drivers with ≥2 primitive classes (need ≥1)")
+    print(f"[run_deepzero] P3 gate: {viable} drivers with >=2 primitive classes (need >=1)")
     if viable < 1:
         print("[run_deepzero] Gate NOT met — broaden corpus or lower threshold and retry.")
         sys.exit(1)

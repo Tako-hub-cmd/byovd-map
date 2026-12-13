@@ -18,3 +18,5 @@ __pycache__/
 # Findings evidence archives
 findings/**/*.zip
 findings/**/*.dmp
+corpus/
+*.zip

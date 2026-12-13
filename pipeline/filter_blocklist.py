@@ -22,7 +22,7 @@ CANDIDATES = WU_DIR / "candidates.json"
 def load_loldrivers_hashes(path: str) -> set[str]:
     """Parse a loldrivers-style JSON (list of objects with KnownVulnerableSamples)."""
     hashes: set[str] = set()
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         data = json.load(f)
     for entry in data:
         for sample in entry.get("KnownVulnerableSamples", []):
@@ -54,7 +54,7 @@ def main() -> None:
         print(f"[filter] manifest not found: {MANIFEST}", file=sys.stderr)
         sys.exit(1)
 
-    manifest = json.loads(MANIFEST.read_text())
+    manifest = json.loads(MANIFEST.read_bytes())
     drivers = manifest.get("drivers", [])
 
     blocklist: set[str] = set()
@@ -72,7 +72,7 @@ def main() -> None:
         if d.get("sha256", "").lower() not in blocklist
         and d.get("sha1", "").lower() not in blocklist
     ]
-    print(f"[filter] {before} → {len(survivors)} drivers after blocklist filter")
+    print(f"[filter] {before} -> {len(survivors)} drivers after blocklist filter")
 
     CANDIDATES.write_text(json.dumps({"drivers": survivors}, indent=2))
     print(f"[filter] Candidates written: {CANDIDATES}")

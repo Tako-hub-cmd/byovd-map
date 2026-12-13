@@ -131,7 +131,7 @@ def index_corpus(corpus_dir: pathlib.Path, out_path: pathlib.Path) -> int:
             ])
             ok += 1
 
-    print(f"\n[index] Done: {ok}/{total} AMD64 samples indexed → {out_path}")
+    print(f"\n[index] Done: {ok}/{total} AMD64 samples indexed -> {out_path}")
     return ok
 
 
@@ -149,7 +149,7 @@ def main() -> None:
 
     n = index_corpus(corpus_dir, pathlib.Path(args.out))
     if n < 5000:
-        print(f"[index] WARNING: Only {n} samples. P1 gate requires ≥ 5000.")
+        print(f"[index] WARNING: Only {n} samples. P1 gate requires >= 5000.")
     sys.exit(0 if n > 0 else 1)
 
 

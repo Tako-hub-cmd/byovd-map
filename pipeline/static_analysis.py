@@ -257,7 +257,7 @@ def main() -> None:
                 done += 1
                 if done % 100 == 0:
                     print(f"[static_analysis] {done}/{len(rows)}", end="\r", flush=True)
-        print(f"\n[static_analysis] Done: {done}/{len(rows)} → {out}")
+        print(f"\n[static_analysis] Done: {done}/{len(rows)} -> {out}")
 
     elif args.driver:
         result = _run_one(args.driver)

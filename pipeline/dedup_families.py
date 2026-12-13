@@ -57,7 +57,7 @@ def main() -> None:
 
     DEDUPED.write_text(json.dumps({"drivers": representatives}, indent=2))
     before = sum(len(m) for m in families.values())
-    print(f"[dedup] {before} → {len(representatives)} families written to {DEDUPED}")
+    print(f"[dedup] {before} -> {len(representatives)} families written to {DEDUPED}")
 
 
 if __name__ == "__main__":
