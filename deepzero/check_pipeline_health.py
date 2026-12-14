@@ -25,12 +25,14 @@ def check_stage_health(work_dir: Path, stage: str, min_rate: float) -> None:
         print(f"ERROR: samples directory not found: {samples_dir}", file=sys.stderr)
         sys.exit(1)
 
+    corpus_total = 0
     total = 0
     succeeded = 0
     failed = 0
     skipped = 0
 
     for state_path in sorted(samples_dir.glob("*/state.json")):
+        corpus_total += 1
         try:
             state = json.loads(state_path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
@@ -39,7 +41,7 @@ def check_stage_health(work_dir: Path, stage: str, min_rate: float) -> None:
         history = state.get("history", {})
         stage_record = history.get(stage)
         if stage_record is None:
-            # Stage never ran for this sample (filtered out upstream — OK)
+            # Stage never ran — filtered upstream (loldrivers_filter, sink_filter, …)
             continue
 
         total += 1
@@ -54,6 +56,13 @@ def check_stage_health(work_dir: Path, stage: str, min_rate: float) -> None:
                 print(f"  FAIL {sample_id}: {err[:120]}")
         else:
             skipped += 1
+
+    upstream_filtered = corpus_total - total
+    print(
+        f"Corpus: {corpus_total} total, "
+        f"{upstream_filtered} filtered upstream (loldrivers/sink_filter), "
+        f"{total} reached '{stage}'"
+    )
 
     if total == 0:
         print(f"WARNING: stage '{stage}' has no recorded samples in {work_dir}")

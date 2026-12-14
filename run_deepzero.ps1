@@ -59,14 +59,25 @@ if (-not $yamlName) { $yamlName = "byovd-loldrivers" }
 $corpusBase  = Split-Path $Target -Leaf
 $workParent  = "deepzero\work\$yamlName"
 
-$workDir = Get-ChildItem -Path $workParent -Directory -ErrorAction SilentlyContinue |
+$allWorkDirs = @(Get-ChildItem -Path $workParent -Directory -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -like "$corpusBase-*" } |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -First 1 -ExpandProperty FullName
+    Sort-Object LastWriteTime -Descending)
 
-if (-not $workDir) {
+if (-not $allWorkDirs) {
     Write-Warning "[run_deepzero] cannot locate work dir under $workParent\$corpusBase-* — skipping gate"
     exit 0
+}
+
+$workDir = $allWorkDirs[0].FullName
+
+if ($allWorkDirs.Count -gt 1) {
+    Write-Host "[run_deepzero] multiple work dirs found — using most recent:" -ForegroundColor Yellow
+    $allWorkDirs | ForEach-Object {
+        $marker = if ($_.FullName -eq $workDir) { " <-- selected" } else { "" }
+        Write-Host "  $($_.Name)  ($($_.LastWriteTime.ToString('yyyy-MM-dd HH:mm')))$marker"
+    }
+} else {
+    Write-Host "[run_deepzero] work dir: $workDir"
 }
 
 # ── 3. Decompile health gate ───────────────────────────────────────────────

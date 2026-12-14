@@ -1,0 +1,4 @@
+[submodule "vendor/phnt"]
+	path = vendor/phnt
+	url = https://github.com/winsiderss/systeminformer
+	shallow = true

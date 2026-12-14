@@ -1,8 +1,9 @@
 # SDI pack — large binary corpus, never commit
 corpus/sdi_pack/
+# corpus/index.csv IS tracked (small manifest, needed to reproduce corpus build)
 
-# SQLite DB (may contain sensitive paths/hashes)
-db/
+# SQLite DB (may contain sensitive paths/hashes) — schema/scripts are tracked
+db/*.sqlite
 
 # Build artifacts
 mapper/build/
@@ -15,10 +16,9 @@ __pycache__/
 *.pyc
 .venv/
 
-# Findings evidence archives
+# Findings evidence archives (the findings/ directory itself IS tracked via .gitkeep)
 findings/**/*.zip
 findings/**/*.dmp
-corpus/
 *.zip
 
 # DeepZero analysis output (can be GBs of Ghidra data)

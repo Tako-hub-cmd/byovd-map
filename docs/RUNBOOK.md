@@ -19,13 +19,13 @@ winget install Python.Python.3.12
 # Install Python packages (all versions pinned in requirements.txt)
 pip install -r requirements.txt
 
-# Install DeepZero
-pip install deepzero==0.5.1
-
 # Install semgrep
 pip install semgrep
 ```
 
+> **DeepZero install:** NEVER run `pip install deepzero` — that installs a different unrelated
+> package that shadows the vendored engine on `sys.path`. Always use `pip install -r requirements.txt`.
+>
 > **PyGhidra version lock:** `pyghidra` must match Ghidra's minor version.
 > `pyghidra==3.2.0` → Ghidra 12.2 (`C:\tools\ghidra_12.2_PUBLIC`).
 > A mismatch causes silent failures — the stage exits 0 but writes no results.
@@ -209,6 +209,23 @@ sc delete testdrv
 #   sc driver → score < 50, runs 1+2 scores match
 #   Each check produces individual finding with evidence
 ```
+
+---
+
+## PyGhidra branch rebase (when upstream ships a new pyghidra version)
+
+```powershell
+# Add the upstream DeepZero remote if it does not exist yet
+git remote add upstream https://github.com/416rehman/deepzero
+git fetch upstream
+
+# Rebase our isolated patch branch onto the upstream pyghidra branch
+git rebase upstream/pyghidra local/pyghidra
+```
+
+The `local/pyghidra` branch contains only the pyghidra compatibility patch — keep
+it isolated so a future rebase stays clean. Never merge it into `master` directly;
+apply it via `git cherry-pick` or a patch file.
 
 ---
 

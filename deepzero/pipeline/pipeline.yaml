@@ -44,10 +44,15 @@ stages:
   - name: loldrivers_filter
     processor: loldrivers_filter/loldrivers_filter.py
 
-  # prefilter: skip drivers with no mapper-primitive imports (fast PE header scan,
-  # ~1 ms/sample). cuts ~70 % of samples before the expensive Ghidra stage.
+  # prefilter: skip drivers with no mapper-primitive sinks (PE import table +
+  # string scan for runtime-resolved names, ~1 ms/sample). Set dry_run: true
+  # to measure the cut rate on an existing corpus without actually filtering.
   - name: sink_filter
-    processor: import_filter/import_filter.py
+    processor: sink_filter/sink_filter.py
+    config:
+      dry_run: false
+      log_matches: false
+      # extra_sinks: []  # add project-specific symbols here if needed
 
   # decompile with ghidra
   # parallel: 2 — explicit cap for 16 GB VMs (each JVM uses 2-4 GB peak).
