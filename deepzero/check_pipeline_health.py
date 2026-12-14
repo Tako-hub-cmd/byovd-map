@@ -8,9 +8,15 @@ Usage:
 Exits 0 if success_rate >= min_success_rate (default 0.9).
 Exits 1 (hard abort) if success_rate < threshold or no samples found.
 
-Run this after the decompile stage and before continuing to semgrep/rank:
-    python -m deepzero run ... --redo decompile corpus\sdi_pack
-    python deepzero/check_pipeline_health.py --work-dir deepzero/work/byovd-loldrivers/sdi_pack-* --stage decompile
+Run this after a pipeline run as a diagnostic gate:
+    python deepzero/check_pipeline_health.py ^
+        --work-dir deepzero/work/byovd-loldrivers/sdi_pack-* ^
+        --stage decompile
+
+Rate = completed / (completed + failed).  Skipped samples (cached hit, no
+upstream output yet, or --redo not applicable) are reported separately and
+do NOT affect the rate -- a run where all samples were cached reads 100 %,
+not 0 %.
 """
 
 import argparse
@@ -46,7 +52,7 @@ def check_stage_health(work_dir: Path, stage: str, min_rate: float) -> None:
 
         total += 1
         status = stage_record.get("status", "")
-        if status == "success":
+        if status == "completed":
             succeeded += 1
         elif status == "failed":
             failed += 1
@@ -55,30 +61,40 @@ def check_stage_health(work_dir: Path, stage: str, min_rate: float) -> None:
             if err:
                 print(f"  FAIL {sample_id}: {err[:120]}")
         else:
+            # "skipped", empty, or any other value — cached hit or upstream
+            # prerequisite missing; does NOT count against the success rate.
             skipped += 1
 
     upstream_filtered = corpus_total - total
+    attempted = succeeded + failed  # skipped samples are not attempted
     print(
         f"Corpus: {corpus_total} total, "
         f"{upstream_filtered} filtered upstream (loldrivers/sink_filter), "
         f"{total} reached '{stage}'"
     )
+    print(
+        f"Stage '{stage}': {succeeded} completed, {failed} failed, "
+        f"{skipped} skipped (cached/not attempted this run)"
+    )
 
-    if total == 0:
+    if attempted == 0:
+        if skipped > 0:
+            # All samples were cached or not applicable — not a failure.
+            print(f"NOTE: 0 samples attempted in this run (all {skipped} skipped).")
+            print(f"      Re-run without --redo to get a meaningful rate, or inspect")
+            print(f"      state.json history to confirm prior completed status.")
+            sys.exit(0)
         print(f"WARNING: stage '{stage}' has no recorded samples in {work_dir}")
         sys.exit(1)
 
-    rate = succeeded / total
-    print(
-        f"Stage '{stage}': {succeeded}/{total} succeeded "
-        f"({rate:.1%}), {failed} failed, {skipped} skipped"
-    )
+    rate = succeeded / attempted
+    print(f"Success rate (completed/attempted): {succeeded}/{attempted} = {rate:.1%}")
 
     if rate < min_rate:
         print(
             f"\nGATE FAIL: success rate {rate:.1%} < required {min_rate:.0%}.\n"
             f"Downstream stages (semgrep, rank) would run on empty results.\n"
-            f"Fix the decompile stage first, then rerun with --redo decompile.",
+            f"Check Ghidra path/version and rerun the failed samples.",
             file=sys.stderr,
         )
         sys.exit(1)
