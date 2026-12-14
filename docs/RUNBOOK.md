@@ -89,34 +89,41 @@ cd C:\Users\110ha\Desktop\byovd-map
 
 ### sink_filter calibration (dry-run)
 
-After tuning sink_filter weights, re-run only that stage with `-Redo sink_filter`
-so already-processed samples go through the new scoring without a full Ghidra pass.
-In dry-run mode nothing is filtered — count the `[dry_run] WOULD FILTER` lines to
-measure the cut rate, then read results from `state.json` (field `sink_score`).
+**Time budget:** `-Redo sink_filter` reruns sink_filter AND every stage after it
+(deepzero has no `--stop-after`). In dry-run mode nothing is filtered, so all
+samples reach decompile. Budget ~1.5 h on a 16 GB VM at 2 workers before starting.
+Use `-SkipGate` so a borderline decompile rate does not fail the calibration run.
 
 ```powershell
-# Measure cut rate at default threshold (3):
-.\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter `
-    --config sink_filter.dry_run=true
+# Calibration run — threshold 3 (default):
+.\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter -DryRun -SkipGate
 
 # Sweep a different threshold without code changes:
-.\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter `
-    --config sink_filter.dry_run=true --config sink_filter.pass_threshold=4
+.\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter -DryRun -Threshold 4 -SkipGate
 ```
 
-Aggregate cut rates from `state.json`, not log lines:
+Aggregate cut rates from `state.json`, not log lines.
+Read `sink_score` and `sink_filter_source` per entry for the full picture:
 
 ```powershell
-# Count samples that would be filtered vs passed at a given threshold
+# Cut-rate + source distribution for a given threshold
 python -c "
 import json, pathlib, sys
+from collections import Counter
 threshold = int(sys.argv[1]) if len(sys.argv) > 1 else 3
 work = sorted(pathlib.Path('deepzero/work').glob('byovd-loldrivers/*/state.json'))[-1]
 entries = json.loads(work.read_text())
-scores = [e.get('sink_filter', {}).get('sink_score', None) for e in entries.values()]
-scored = [s for s in scores if s is not None]
-would_filter = sum(1 for s in scored if s < threshold)
+scores  = [(e.get('sink_filter', {}).get('sink_score'),
+            e.get('sink_filter', {}).get('sink_filter_source', 'unknown'))
+           for e in entries.values()
+           if 'sink_filter' in e]
+scored  = [(s, src) for s, src in scores if s is not None]
+would_filter = sum(1 for s, _ in scored if s < threshold)
+src_pass   = Counter(src for s, src in scored if s >= threshold)
+src_filter = Counter(src for s, src in scored if s < threshold)
 print(f'threshold={threshold}  total={len(scored)}  filter={would_filter}  pass={len(scored)-would_filter}  cut={would_filter/len(scored):.1%}')
+print('pass by source:  ', dict(src_pass))
+print('filter by source:', dict(src_filter))
 " 3
 ```
 
