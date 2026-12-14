@@ -105,7 +105,15 @@ if ($DryRun -or $PSBoundParameters.ContainsKey('Threshold')) {
     if ($DryRun)                                           { $overrideList += "dry_run=true" }
     if ($PSBoundParameters.ContainsKey('Threshold'))       { $overrideList += "pass_threshold=$Threshold" }
 
-    # pyyaml is a deepzero dependency -- always present.
+    # Verify pyyaml is available before we try to use it.
+    python -c "import yaml" 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "[run_deepzero] pyyaml not found — install it with: pip install pyyaml"
+        exit 1
+    }
+
+    # Exit 2 if the sink_filter stage is not found in the YAML (renamed, removed, etc.)
+    # so a silent no-op patch does not fake a successful dry-run measurement.
     $patchScript = @'
 import yaml, sys
 src = sys.argv[1]; dst = sys.argv[2]
@@ -117,15 +125,24 @@ for p in sys.argv[3:]:
                     int(v) if v.lstrip("-").isdigit() else v)
 with open(src, encoding="utf-8") as f:
     cfg = yaml.safe_load(f)
+hit = False
 for stage in cfg.get("stages", []):
     if stage.get("name") == "sink_filter":
         stage.setdefault("config", {}).update(overrides)
+        hit = True
+if not hit:
+    print("ERROR: sink_filter stage not found in pipeline YAML -- was it renamed?", file=sys.stderr)
+    sys.exit(2)
 with open(dst, "w", encoding="utf-8") as f:
     yaml.dump(cfg, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
 '@
     python -c $patchScript $Pipeline $tempYaml @overrideList
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "[run_deepzero] Failed to patch pipeline YAML for calibration"
+    $patchExit = $LASTEXITCODE
+    if ($patchExit -eq 2) {
+        Write-Error "[run_deepzero] sink_filter stage not found in $Pipeline — cannot apply calibration patch"
+        exit 1
+    } elseif ($patchExit -ne 0) {
+        Write-Error "[run_deepzero] Failed to patch pipeline YAML for calibration (exit $patchExit)"
         exit 1
     }
     $effectivePipeline = $tempYaml
@@ -146,6 +163,7 @@ if ($DryRun) {
     Write-Host "[run_deepzero] All samples will reach decompile (~1.5 h on 16 GB / 2 workers)." -ForegroundColor Yellow
 }
 
+$pipelineExit = 0  # initialise before try so Set-StrictMode doesn't fire on exception
 try {
     python @pipelineArgs
     $pipelineExit = $LASTEXITCODE

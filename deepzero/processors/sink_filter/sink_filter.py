@@ -230,7 +230,7 @@ class SinkFilter(MapProcessor):
       3. Capstone opcode scan — RDMSR/WRMSR/IN/OUT (compiler intrinsics)
 
     Family-based scoring: each family contributes its score at most once.
-    Default threshold: pass_threshold = 3 (adjustable via --config for sweeps).
+    Default threshold: pass_threshold = 3 (adjustable via -Threshold in run_deepzero.ps1).
 
     Score examples (default threshold = 3):
       physmap_core (MmMapIoSpace*)           = 3  → PASS
