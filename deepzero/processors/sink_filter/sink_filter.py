@@ -16,23 +16,38 @@ log = logging.getLogger("deepzero.processor.sink_filter")
 
 # ---------------------------------------------------------------------------
 # Sink families — each family contributes its score AT MOST ONCE,
-# regardless of how many members matched.  This keeps the score comparable
-# across drivers: MmMapIoSpace+MmUnmapIoSpace is the same evidence as
-# MmMapIoSpace alone — both map one physical page.
+# regardless of how many members matched.  Weights reflect signal strength
+# (rarity × relevance), not theoretical capability:
+#
+#   physmap_core = 3  direct phys→virt mapping — the core mapper primitive.
+#                     Rare enough that any single member is conclusive alone.
+#   mdl          = 2  MDL-I/O helpers (Probe, GetPhysical, Unmap).
+#                     MmProbeAndLockPages is in every network/storage/USB
+#                     driver — not conclusive alone, strong in combination.
+#   contiguous   = 3  large contiguous-pool alloc — DMA / arb-alloc.
+#   hal          = 2  PCI config access — useful, but maps no kernel memory.
+#   secure_dev   = 2  SDDL device creation — surface signal only.
+#   resolver     = 2  runtime resolver — many benign callers.
+#
+#   __msr        = 3  RDMSR/WRMSR — rare in consumer drivers; conclusive.
+#   __port_io    = 2  IN/OUT — common in hardware drivers; needs combination.
 #
 # family_name → (members, score)
 # ---------------------------------------------------------------------------
 _SINK_FAMILIES: dict[str, tuple[frozenset[str], int]] = {
-    # physical memory R/W (core mapper primitive — any one member suffices)
-    "physmap": (
+    "physmap_core": (
         frozenset({
-            "MmMapIoSpace", "MmMapIoSpaceEx", "MmGetPhysicalAddress",
-            "MmUnmapIoSpace", "MmMapLockedPages", "MmMapLockedPagesSpecifyCache",
-            "MmProbeAndLockPages",
+            "MmMapIoSpace", "MmMapIoSpaceEx",
+            "MmMapLockedPages", "MmMapLockedPagesSpecifyCache",
         }),
         3,
     ),
-    # contiguous pool allocation (arb-alloc primitive)
+    "mdl": (
+        frozenset({
+            "MmProbeAndLockPages", "MmGetPhysicalAddress", "MmUnmapIoSpace",
+        }),
+        2,
+    ),
     "contiguous": (
         frozenset({
             "MmAllocateContiguousMemory", "MmAllocateContiguousMemorySpecifyCache",
@@ -40,17 +55,12 @@ _SINK_FAMILIES: dict[str, tuple[frozenset[str], int]] = {
         }),
         3,
     ),
-    # HAL I/O port / PCI config (physmap helpers)
     "hal": (
         frozenset({"HalSetBusDataByOffset", "HalGetBusDataByOffset", "HalTranslateBusAddress"}),
-        3,
+        2,
     ),
-    # narrow IOCTL surface (strict variant of IoCreateDevice)
-    "secure_dev": (frozenset({"IoCreateDeviceSecure"}), 3),
-    # runtime resolver — 2 pts, not 3: many drivers call this for non-mapper
-    # purposes (KeQueryActiveProcessorCount, etc.). Strong signal only in
-    # combination.
-    "resolver": (frozenset({"MmGetSystemRoutineAddress"}), 2),
+    "secure_dev": (frozenset({"IoCreateDeviceSecure"}), 2),
+    "resolver":   (frozenset({"MmGetSystemRoutineAddress"}), 2),
 }
 
 # Pre-computed union of all family members — used to build scan targets.
@@ -59,47 +69,42 @@ _ALL_FAMILY_MEMBERS: frozenset[str] = frozenset().union(
 )
 
 # ---------------------------------------------------------------------------
-# Intrinsic blind spots (compiler intrinsics — invisible in IAT)
-#
+# Intrinsic blind spots (compiler intrinsics — invisible in IAT).
 # Detected via _scan_opcodes() (Capstone, .text sections only).
-# __msr:     RDMSR (0F 32) / WRMSR (0F 30) — explicit MSR access, strong
-# __port_io: IN / OUT (E4–EF) — 2 pts: common in hardware drivers, not
-#            conclusive alone; passes only in combination (port_io + resolver = 4)
 # ---------------------------------------------------------------------------
 _OPCODE_VIRTUAL_SINKS: dict[str, int] = {
-    "__msr":     3,
-    "__port_io": 2,
+    "__msr":     3,  # RDMSR (0F 32) / WRMSR (0F 30) — rare, conclusive alone
+    "__port_io": 2,  # IN / OUT (E4–EF) — common in hardware, needs combination
 }
 
 # Weak sinks — score 1 each, never grouped.
 # Classic arb-write: IoCreateDevice + memcpy + RtlCopyMemory = 3 → passes.
-# IoCreateDevice alone or memcpy alone = 1 → filtered.
+# IoCreateDevice alone = 1 → filtered.
 _WEAK_SINKS: frozenset[str] = frozenset({
-    "memcpy",
-    "memmove",
-    "RtlCopyMemory",
-    "RtlMoveMemory",
-    "RtlFillMemory",
+    "memcpy", "memmove",
+    "RtlCopyMemory", "RtlMoveMemory", "RtlFillMemory",
     "IoCreateDevice",
 })
 
-_PASS_THRESHOLD = 3  # score >= 3 → sample reaches Ghidra
-
-_MAX_SCAN_BYTES = 32 * 1024 * 1024       # skip whole binary if > 32 MB (fail-open)
+_MAX_SCAN_BYTES = 32 * 1024 * 1024        # skip whole binary if > 32 MB (fail-open)
 _OPCODE_SCAN_MAX_BYTES = 8 * 1024 * 1024  # max bytes fed to Capstone per section
-_OPCODE_SCAN_MAX_INSN = 200_000           # max instructions decoded per section
+_OPCODE_SCAN_MAX_INSN = 200_000            # max instructions decoded per section
 
 
 @dataclass
 class SinkFilterConfig:
+    # Score threshold: samples with score < pass_threshold are filtered out.
+    # Configurable so calibration sweeps (2/3/4/5) need no code edit:
+    #   --config sink_filter.pass_threshold=4
+    pass_threshold: int = 3
     # Additional function names treated as a single extra strong family (3 pts).
     extra_sinks: list[str] = field(default_factory=list)
     # Verbose — log every matched sink name.
     log_matches: bool = False
     # dry_run: pass everything through WITHOUT filtering and log what would
-    # have been filtered.  Activate on the command line:
-    #   python -m deepzero run -p ... --config sink_filter.dry_run=true
-    # Do NOT set this in pipeline.yaml — a forgotten true silently passes everything.
+    # have been filtered.  Activate on the CLI, never in pipeline.yaml:
+    #   .\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter `
+    #       --config sink_filter.dry_run=true
     dry_run: bool = False
 
 
@@ -108,7 +113,7 @@ class SinkFilterConfig:
 # ---------------------------------------------------------------------------
 
 def _get_pe_imports(file_data: bytes) -> set[str] | None:
-    """Return imported symbol names from the PE IAT, or None on parse error."""
+    """Return all imported symbol names from the PE IAT, or None on parse error."""
     try:
         import pefile  # type: ignore[import]
 
@@ -159,7 +164,7 @@ def _scan_opcodes(file_data: bytes) -> set[str]:
     """Disassemble .text sections for RDMSR/WRMSR and IN/OUT instructions.
 
     Returns a subset of {"__msr", "__port_io"}.
-    Returns an empty set when pefile or capstone are unavailable.
+    Returns an empty set when pefile or capstone are unavailable (fail-open).
 
     Limits: at most _OPCODE_SCAN_MAX_BYTES bytes and _OPCODE_SCAN_MAX_INSN
     instructions per section to bound cost on large drivers.
@@ -221,21 +226,29 @@ class SinkFilter(MapProcessor):
     """Filter samples with insufficient mapper-primitive evidence.
 
     Three-layer check:
-      1. PE import table (static imports)
+      1. PE import table (static imports, IAT)
       2. Binary string scan — ASCII + UTF-16LE (MmGetSystemRoutineAddress pattern)
       3. Capstone opcode scan — RDMSR/WRMSR/IN/OUT (compiler intrinsics)
 
-    Family-based scoring: each family contributes its score at most once,
-    keeping totals comparable across drivers.
+    Family-based scoring: each family contributes its score at most once.
+    Default threshold: pass_threshold = 3 (adjustable via --config for sweeps).
 
-    Threshold: score >= 3 → sample reaches Ghidra.
+    Score examples (default threshold = 3):
+      physmap_core (MmMapIoSpace*)           = 3  → PASS
+      mdl alone (MmProbeAndLockPages)        = 2  → FILTER
+      mdl + resolver                         = 4  → PASS
+      contiguous (MmAllocateContiguous*)     = 3  → PASS
+      __msr                                  = 3  → PASS
+      __port_io alone                        = 2  → FILTER
+      __port_io + resolver                   = 4  → PASS
+      IoCreateDeviceSecure alone             = 2  → FILTER
+      IoCreateDeviceSecure + memcpy + Rtl*   = 4  → PASS
+      IoCreateDevice + memcpy + RtlCopyMem   = 3  → PASS   (classic write-primitive)
+      IoCreateDevice alone                   = 1  → FILTER
 
-    Score examples:
-      physmap family (any member)    = 3  → PASS
-      resolver alone                 = 2  → FILTER
-      __port_io alone                = 2  → FILTER
-      resolver + __port_io           = 4  → PASS
-      IoCreateDevice + memcpy + Rtl* = 3  → PASS   (classic write-primitive)
+    Calibration sweep (no rebuild needed):
+      .\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter `
+          --config sink_filter.dry_run=true [--config sink_filter.pass_threshold=N]
 
     Stage order: loldrivers_filter → sink_filter → decompile
     """
@@ -243,21 +256,26 @@ class SinkFilter(MapProcessor):
     cache_global_keys = ()
     description = (
         "family-based mapper-primitive scoring "
-        "(PE imports, UTF-16LE strings, opcodes); filters score < 3"
+        "(PE imports, UTF-16LE strings, opcodes); filters score < pass_threshold"
     )
-    version = "1.3"
+    version = "1.4"
     Config = SinkFilterConfig
 
     provides = ("sink_imports",)
 
     def process(self, ctx: ProcessorContext, entry: ProcessorEntry) -> ProcessorResult:
+        threshold = self.config.pass_threshold
+
         # -- Dry-run banner (once per worker process) ------------------------------
         # Note: with parallel: 2 this logs twice — one per JVM/worker. Cosmetic.
         if self.config.dry_run and not getattr(self, "_dry_run_warned", False):
             log.warning("=" * 64)
             log.warning("SINK FILTER — DRY RUN ACTIVE: ALL SAMPLES PASS THROUGH")
             log.warning("Filter decisions are logged but NOT applied.")
-            log.warning("Count [dry_run] WOULD FILTER lines, then set dry_run: false.")
+            log.warning(
+                "Count [dry_run] WOULD FILTER lines, then set dry_run: false. "
+                "Threshold: %d", threshold,
+            )
             log.warning("=" * 64)
             self._dry_run_warned: bool = True
 
@@ -280,7 +298,7 @@ class SinkFilter(MapProcessor):
             )
             if extra_sinks & known:
                 cache_score += 3
-            if cache_score >= _PASS_THRESHOLD:
+            if cache_score >= threshold:
                 matched_cache = sorted((_ALL_FAMILY_MEMBERS | extra_sinks) & known)
                 if self.config.log_matches:
                     log.info(
@@ -332,13 +350,13 @@ class SinkFilter(MapProcessor):
                 data={"sink_imports": [], "sink_score": 0, "sink_filter_source": "parse_error"}
             )
 
-        # -- 2. String scan (ASCII + UTF-16LE; only sinks not already in IAT) ------
+        # -- 2. String scan (ASCII + UTF-16LE; skip sinks already in IAT) ----------
         str_hits = _scan_strings(file_data, all_named_sinks - iat)
 
-        # -- 3. Opcode scan (Capstone) --------------------------------------------
+        # -- 3. Opcode scan (Capstone) ---------------------------------------------
         opcode_hits = _scan_opcodes(file_data)
 
-        # -- Family scoring -------------------------------------------------------
+        # -- Family scoring --------------------------------------------------------
         all_hits = (all_named_sinks & iat) | str_hits
 
         family_score = 0
@@ -361,23 +379,21 @@ class SinkFilter(MapProcessor):
         score = family_score + opcode_score + weak_score
         matched_names = sorted(all_strong_matched | all_weak_matched | opcode_hits)
 
-        iat_named = all_named_sinks & iat
+        # source: based on strong sinks only — a weak-only IAT hit (IoCreateDevice)
+        # labelled as pe_scan would inflate that category in calibration output.
         source = (
-            "pe_scan" if iat_named else
-            "string_scan" if str_hits else
-            "opcode_scan" if opcode_hits else
+            "pe_scan"      if (all_strong_matched & iat) else
+            "string_scan"  if str_hits else
+            "opcode_scan"  if opcode_hits else
             "none"
         )
 
-        # -- Decision -------------------------------------------------------------
-        if score < _PASS_THRESHOLD:
+        # -- Decision --------------------------------------------------------------
+        if score < threshold:
             if self.config.dry_run:
                 log.info(
                     "[dry_run] WOULD FILTER %s — score %d < %d  (sinks: %s)",
-                    entry.filename,
-                    score,
-                    _PASS_THRESHOLD,
-                    matched_names,
+                    entry.filename, score, threshold, matched_names,
                 )
                 return ProcessorResult.ok(
                     data={
@@ -387,7 +403,7 @@ class SinkFilter(MapProcessor):
                     }
                 )
             return ProcessorResult.filter(
-                f"score {score} < {_PASS_THRESHOLD} — no sufficient mapper-primitive evidence",
+                f"score {score} < {threshold} — no sufficient mapper-primitive evidence",
                 data={
                     "sink_imports": matched_names,
                     "sink_score": score,

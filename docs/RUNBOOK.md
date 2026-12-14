@@ -87,6 +87,39 @@ cd C:\Users\110ha\Desktop\byovd-map
 .\run_deepzero.ps1 -Target corpus\sdi_pack -Redo decompile
 ```
 
+### sink_filter calibration (dry-run)
+
+After tuning sink_filter weights, re-run only that stage with `-Redo sink_filter`
+so already-processed samples go through the new scoring without a full Ghidra pass.
+In dry-run mode nothing is filtered — count the `[dry_run] WOULD FILTER` lines to
+measure the cut rate, then read results from `state.json` (field `sink_score`).
+
+```powershell
+# Measure cut rate at default threshold (3):
+.\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter `
+    --config sink_filter.dry_run=true
+
+# Sweep a different threshold without code changes:
+.\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter `
+    --config sink_filter.dry_run=true --config sink_filter.pass_threshold=4
+```
+
+Aggregate cut rates from `state.json`, not log lines:
+
+```powershell
+# Count samples that would be filtered vs passed at a given threshold
+python -c "
+import json, pathlib, sys
+threshold = int(sys.argv[1]) if len(sys.argv) > 1 else 3
+work = sorted(pathlib.Path('deepzero/work').glob('byovd-loldrivers/*/state.json'))[-1]
+entries = json.loads(work.read_text())
+scores = [e.get('sink_filter', {}).get('sink_score', None) for e in entries.values()]
+scored = [s for s in scores if s is not None]
+would_filter = sum(1 for s in scored if s < threshold)
+print(f'threshold={threshold}  total={len(scored)}  filter={would_filter}  pass={len(scored)-would_filter}  cut={would_filter/len(scored):.1%}')
+" 3
+```
+
 The wrapper:
 1. Runs `python -m deepzero run`
 2. Finds the work directory automatically
