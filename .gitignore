@@ -28,6 +28,10 @@ deepzero/work/
 
 # Scratchpad / temp
 *.tmp
+# Probe corpus dirs (single-sample test targets, never commit)
+corpus/probe_*/
+# Temp calibration YAMLs left behind by an abrupt run_deepzero.ps1 exit
+deepzero/pipeline/deepzero_calibration_*.yaml
 
 # IDE / tool caches
 .cache/

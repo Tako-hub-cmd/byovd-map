@@ -222,7 +222,7 @@ def _scan_opcodes(file_data: bytes) -> set[str]:
 # ---------------------------------------------------------------------------
 
 class SinkFilter(MapProcessor):
-    """Filter samples with insufficient mapper-primitive evidence.
+    r"""Filter samples with insufficient mapper-primitive evidence.
 
     Three-layer check:
       1. PE import table (static imports, IAT)
@@ -233,23 +233,23 @@ class SinkFilter(MapProcessor):
     Default threshold: pass_threshold = 3 (adjustable via -Threshold in run_deepzero.ps1).
 
     Score examples (default threshold = 3):
-      physmap_core (MmMapIoSpace*)           = 3  → PASS
-      mdl alone (MmProbeAndLockPages)        = 2  → FILTER
-      mdl + resolver                         = 4  → PASS
-      contiguous (MmAllocateContiguous*)     = 3  → PASS
-      __msr                                  = 3  → PASS
-      __port_io alone                        = 2  → FILTER
-      __port_io + resolver                   = 4  → PASS
-      IoCreateDeviceSecure alone             = 2  → FILTER
-      IoCreateDeviceSecure + memcpy + Rtl*   = 4  → PASS
-      IoCreateDevice + memcpy + RtlCopyMem   = 3  → PASS   (classic write-primitive)
-      IoCreateDevice alone                   = 1  → FILTER
+      physmap_core (MmMapIoSpace*)           = 3  -> PASS
+      mdl alone (MmProbeAndLockPages)        = 2  -> FILTER
+      mdl + resolver                         = 4  -> PASS
+      contiguous (MmAllocateContiguous*)     = 3  -> PASS
+      __msr                                  = 3  -> PASS
+      __port_io alone                        = 2  -> FILTER
+      __port_io + resolver                   = 4  -> PASS
+      IoCreateDeviceSecure alone             = 2  -> FILTER
+      IoCreateDeviceSecure + memcpy + Rtl*   = 4  -> PASS
+      IoCreateDevice + memcpy + RtlCopyMem   = 3  -> PASS   (classic write-primitive)
+      IoCreateDevice alone                   = 1  -> FILTER
 
-    Calibration sweep (no rebuild needed — wrapper patches the YAML):
+    Calibration sweep (no rebuild needed -- wrapper patches the YAML):
       .\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter -DryRun -SkipGate
       .\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter -DryRun -Threshold 4 -SkipGate
 
-    Stage order: loldrivers_filter → sink_filter → decompile
+    Stage order: loldrivers_filter -> sink_filter -> decompile
     """
 
     cache_global_keys = ()
