@@ -25,6 +25,13 @@ import sys
 from pathlib import Path
 
 
+# Statuses that mean "not attempted this run" — do NOT count against the rate.
+# Everything else except "completed" is treated as failed so that unknown
+# engine error strings (e.g. "error", "timeout", "crash") are never silently
+# swallowed into the skipped bucket, making the gate unfalsifiable.
+_BENIGN_STATUSES = {"skipped", "cached", "pending", "queued", ""}
+
+
 def check_stage_health(work_dir: Path, stage: str, min_rate: float) -> None:
     samples_dir = work_dir / "samples"
     if not samples_dir.exists():
@@ -52,18 +59,17 @@ def check_stage_health(work_dir: Path, stage: str, min_rate: float) -> None:
 
         total += 1
         status = stage_record.get("status", "")
+        sample_id = state_path.parent.name
         if status == "completed":
             succeeded += 1
-        elif status == "failed":
-            failed += 1
-            sample_id = state_path.parent.name
-            err = stage_record.get("error") or ""
-            if err:
-                print(f"  FAIL {sample_id}: {err[:120]}")
-        else:
-            # "skipped", empty, or any other value — cached hit or upstream
-            # prerequisite missing; does NOT count against the success rate.
+        elif status in _BENIGN_STATUSES:
             skipped += 1
+        else:
+            # Whitelist above is exhaustive for benign states; anything else is
+            # a failure, even if the engine uses an unexpected string.
+            failed += 1
+            err = stage_record.get("error") or ""
+            print(f"  FAIL {sample_id}: status={status!r} {err[:120]}")
 
     upstream_filtered = corpus_total - total
     attempted = succeeded + failed  # skipped samples are not attempted
@@ -116,9 +122,14 @@ def main() -> None:
     args = ap.parse_args()
 
     work_dir = args.work_dir
-    # Allow glob-style path (last matching dir)
+    # Allow glob-style path — pick the most recently modified match.
+    # Lexicographic sort is wrong for sdi_pack-<hash> names where the hash
+    # ordering is arbitrary; mtime picks the latest run reliably.
     if "*" in str(work_dir) or "?" in str(work_dir):
-        matches = sorted(work_dir.parent.glob(work_dir.name))
+        matches = sorted(
+            work_dir.parent.glob(work_dir.name),
+            key=lambda p: p.stat().st_mtime,
+        )
         if not matches:
             print(f"ERROR: no directory matches '{work_dir}'", file=sys.stderr)
             sys.exit(1)
