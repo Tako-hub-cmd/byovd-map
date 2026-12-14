@@ -53,13 +53,19 @@ except ImportError:
 # for custom drivers (DeviceType 0x0001–0x9FFF).
 
 def looks_like_ioctl(val: int) -> bool:
-    if val < 0x00000000 or val > 0x9FFFFFFF:
+    # Windows CTL_CODE: bits[31:16]=DeviceType, bits[15:14]=Access, bits[13:2]=Function, bits[1:0]=Method
+    # Valid custom DeviceType: 0x8000–0xFFFF (3rd-party); kernel-defined: 0x0001–0x7FFF
+    # Custom function codes: >= 0x800 for user-defined, 0x000–0x7FF for MS-defined
+    # We accept any driver-defined IOCTL: DeviceType 1–0xFFFF, Function 0–0xFFF
+    # Only exclude values with DeviceType=0 (invalid) or exact 0x00000000
+    if val == 0 or val > 0xFFFFFFFF:
         return False
     device_type = (val >> 16) & 0xFFFF
-    method = val & 0x3
     function = (val >> 2) & 0xFFF
-    # Custom device types: 0x8000–0x9FFF or 0x0001–0x7FFF (kernel)
-    return (0x0001 <= device_type <= 0x9FFF) and (function >= 0x800 or device_type >= 0x8000)
+    if device_type == 0:
+        return False
+    # Heuristic: third-party driver codes have DeviceType>=0x8000, or custom function>=0x800
+    return device_type >= 0x8000 or (device_type >= 0x0001 and function >= 0x800)
 
 
 # Signatures that suggest a primitive class (searched in imported names and strings)

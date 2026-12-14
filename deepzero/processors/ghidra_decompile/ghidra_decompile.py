@@ -270,10 +270,24 @@ class GhidraDecompile(MapProcessor):
         post_script: Path,
         timeout: int,
     ) -> list[str]:
-        analyze_headless = self._find_analyze_headless(ghidra_install_dir)
         project_dir = output_dir / "ghidra_project"
         project_dir.mkdir(parents=True, exist_ok=True)
         project_name = f"dz_{binary_path.stem[:20]}"
+
+        # .py scripts must run via PyGhidra (Python 3 in-process).
+        # analyzeHeadless.bat no longer bundles Jython in Ghidra 11+.
+        if post_script.suffix.lower() == ".py":
+            cmd = [
+                sys.executable, "-m", "pyghidra",
+                "--install-dir", str(ghidra_install_dir),
+                "--project-path", str(project_dir),
+                "--project-name", project_name,
+                str(binary_path),
+                str(post_script),
+            ]
+            return cmd
+
+        analyze_headless = self._find_analyze_headless(ghidra_install_dir)
         cmd = [
             str(analyze_headless),
             str(project_dir),

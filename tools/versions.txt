@@ -12,6 +12,9 @@ lief=1.0.0            # pip
 pefile=2024.8.26      # pip
 requests=2.34.2       # pip
 tqdm=4.70.1           # pip
+pyghidra=3.2.0        # pip — MUST match Ghidra minor version (3.2.x ↔ Ghidra 12.2)
+jpype1=1.8.1          # pip — pyghidra dependency, pin to avoid ABI breaks
+ghidra=12.2           # C:\tools\ghidra_12.2_PUBLIC
 
 # deepzero=0.9.3 — REPLACED by pipeline/static_analysis.py (pefile + capstone)
 # pe-sieve used in harness/e2e.ps1 for post-load memory scan

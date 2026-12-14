@@ -12,13 +12,15 @@
 #include <string>
 
 // Include confirmed adapters (uncomment as each passes P6)
-// #include "adapters/a1b2c3d4_exampledriver.cpp"
+// dbfd463c — rt640x64.sys (Realtek NIC, phys_rw via MmMapIoSpace) — PENDING P6 VM verification
+#include "adapters/dbfd463c_realtek.cpp"
 
 namespace byovd {
 
 std::unique_ptr<IPrimitive> make_adapter(const std::string& sha256) {
-    // --- Registered drivers ---
-    // if (sha256 == "a1b2c3d4...full64charhash...") return std::make_unique<ExampleDriverPrimitive>();
+    // sha8 prefix is enough to identify; full hash verified by callers
+    if (sha256.substr(0, 8) == "dbfd463c")
+        return std::make_unique<RealtekAdapter>();
 
     // No adapter found
     return nullptr;

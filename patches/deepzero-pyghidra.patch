@@ -1,0 +1,76 @@
+--- a/deepzero/processors/ghidra_decompile/ghidra_decompile.py
++++ b/deepzero/processors/ghidra_decompile/ghidra_decompile.py
+@@ -265,6 +265,30 @@ class GhidraDecompile(MapProcessor):
+     def _build_ghidra_cmd(
+         self,
+         binary_path: Path,
+         output_dir: Path,
+         ghidra_install_dir: Path,
+         post_script: Path,
+         timeout: int,
+     ) -> list[str]:
+-        analyze_headless = self._find_analyze_headless(ghidra_install_dir)
+         project_dir = output_dir / "ghidra_project"
+         project_dir.mkdir(parents=True, exist_ok=True)
+         project_name = f"dz_{binary_path.stem[:20]}"
++
++        # .py scripts must run via PyGhidra (Python 3 in-process).
++        # analyzeHeadless.bat no longer bundles Jython in Ghidra 11+.
++        if post_script.suffix.lower() == ".py":
++            cmd = [
++                sys.executable, "-m", "pyghidra",
++                "--install-dir", str(ghidra_install_dir),
++                "--project-path", str(project_dir),
++                "--project-name", project_name,
++                str(binary_path),
++                str(post_script),
++            ]
++            return cmd
++
++        analyze_headless = self._find_analyze_headless(ghidra_install_dir)
+         cmd = [
+             str(analyze_headless),
+             str(project_dir),
+@@ -284,6 +308,18 @@ class GhidraDecompile(MapProcessor):
+         return cmd
+
+--- a/deepzero/processors/ghidra_decompile/scripts/extract_dispatch.py
++++ b/deepzero/processors/ghidra_decompile/scripts/extract_dispatch.py
+@@ -1,5 +1,5 @@
+ # -*- coding: utf-8 -*-
+ # @category BYOVD
+ # @description extract IRP dispatch table and decompile IOCTL handlers
+-# runs inside ghidra's jython environment via analyzeHeadless -postScript
++# runs inside ghidra's PyGhidra (Python 3) environment via python -m pyghidra
+ # ruff: noqa: F821
+@@ -341,7 +341,7 @@ def main():
+     # write DriverEntry decompilation
+-    # FIX: Use io.open with utf-8 encoding and unicode() cast for Jython stability
+     with io.open(os.path.join(output_dir, "driver_entry.c"), "w", encoding="utf-8") as f:
+-        f.write(unicode(entry_c))
++        f.write(entry_c)
+@@ -430,7 +430,7 @@ def main():
+     result["dispatch_c"] = dispatch_c
+-    # FIX: Use io.open with utf-8 encoding and unicode() cast for Jython stability
+     with io.open(os.path.join(output_dir, "dispatch_ioctl.c"), "w", encoding="utf-8") as f:
+-        f.write(unicode(dispatch_c))
++        f.write(dispatch_c)
+@@ -453,13 +453,13 @@ def main():
+         with io.open(os.path.join(ioctls_dir, "0x%08X.c" % code), "w", encoding="utf-8") as f:
+-            f.write(unicode("// IOCTL Code: 0x%08X\n" % code))
+-            f.write(unicode("// Method: %d\n" % (code & 0x3)))
+-            f.write(unicode("// Device Type: 0x%04X\n" % ((code >> 16) & 0xFFFF)))
+-            f.write(unicode("// Function: 0x%03X\n" % ((code >> 2) & 0xFFF)))
+-            f.write(unicode("// Access: %d\n" % ((code >> 14) & 0x3)))
+-            f.write(unicode("// Handler: %s (see ../dispatch_ioctl.c)\n" % result["dispatch_name"]))
++            f.write("// IOCTL Code: 0x%08X\n" % code)
++            f.write("// Method: %d\n" % (code & 0x3))
++            f.write("// Device Type: 0x%04X\n" % ((code >> 16) & 0xFFFF))
++            f.write("// Function: 0x%03X\n" % ((code >> 2) & 0xFFF))
++            f.write("// Access: %d\n" % ((code >> 14) & 0x3))
++            f.write("// Handler: %s (see ../dispatch_ioctl.c)\n" % result["dispatch_name"])
+@@ -469,5 +469,5 @@ def write_result(output_dir, result):
+     with io.open(os.path.join(output_dir, "ghidra_result.json"), "w", encoding="utf-8") as f:
+         data = json.dumps(result, indent=2, default=str, ensure_ascii=False)
+-        f.write(unicode(data))
++        f.write(data)

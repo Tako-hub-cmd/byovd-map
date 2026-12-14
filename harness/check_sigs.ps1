@@ -3,7 +3,7 @@
     P5 Signature and Load Gate — sets cert fields in db/drivers.sqlite.
 .DESCRIPTION
     For each candidate driver (verdict='candidate') in the DB:
-      - signtool verify /kp /v
+      - signtool verify /a /v
       - certutil -verify -urlfetch (revocation check)
       - Cross-cert heuristic (pre-2016 timestamp → cannot_load)
       - WHQL / Attestation detection from catalog
@@ -21,7 +21,7 @@
 #>
 param(
     [string]$DbPath     = "",
-    [string]$CorpusDir  = "corpus\sdi_pack",
+    [string]$CorpusDir  = "corpus",
     [string]$SigntoolPath = ""
 )
 
@@ -49,13 +49,13 @@ function Invoke-Sql {
     $tmpFile = [System.IO.Path]::GetTempFileName() + ".py"
     $isQuery = if ($Query) { "True" } else { "False" }
     # Write Python script with the SQL embedded as a raw string assignment
-    $sqlEscaped = $Sql -replace '\\', '\\\\' -replace '"', '\"'
+    $sqlEscaped = $Sql -replace '\\', '\\\\' -replace '"', '\"' -replace '\r?\n', ' '
     @"
 import sqlite3, json
 con = sqlite3.connect(r"$DbPath")
 con.row_factory = sqlite3.Row
 cur = con.execute("$sqlEscaped")
-if $isQuery:
+if ${isQuery}:
     rows = [dict(r) for r in cur.fetchall()]
     print(json.dumps(rows))
 else:
@@ -89,7 +89,7 @@ foreach ($row in $candidates) {
 
     # --- signtool verify ---
     if ($SigntoolPath) {
-        $st = & $SigntoolPath verify /kp /v "$syspath" 2>&1
+        $st = & $SigntoolPath verify /a /v "$syspath" 2>&1
         $stOut = $st -join "`n"
 
         if ($stOut -match "The signature is timestamped") {
@@ -103,7 +103,7 @@ foreach ($row in $candidates) {
             }
         }
 
-        if ($stOut -match "CERT_E_REVOKED|revoked") { $revoked = 1 }
+        if ($stOut -match "CERT_E_REVOKED|0x80092010|certificate is revoked") { $revoked = 1 }
 
         # WHQL: Microsoft Windows Hardware Compatibility Publisher or similar
         if ($stOut -match "Windows Hardware Compatibility Publisher|WHQL") { $whql = 1 }
@@ -114,8 +114,8 @@ foreach ($row in $candidates) {
 
     # --- certutil revocation ---
     try {
-        $cu = certutil -verify -urlfetch "$syspath" 2>&1 | Select-String "revok" -SimpleMatch
-        if ($cu) { $revoked = 1 }
+        $cuOut = certutil -verify -urlfetch "$syspath" 2>&1 | Out-String
+        if ($cuOut -match "CERT_E_REVOKED|0x80092010|Revocation reason") { $revoked = 1 }
     } catch {}
 
     # --- Determine verdict ---

@@ -36,10 +36,15 @@ def _process(driver: dict) -> dict:
     out_file = ANALYSIS_DIR / f"{sha256[:8]}.json"
 
     if out_file.exists():
-        return {"sha256": sha256, "status": "cached"}
+        # Don't serve a stale file_missing result — the file may have appeared
+        cached = json.loads(out_file.read_text())
+        if cached.get("error") == "file_missing":
+            out_file.unlink()
+        else:
+            return {"sha256": sha256, "status": "cached"}
 
     if not path.exists():
-        out_file.write_text(json.dumps({"sha256": sha256, "error": "file_missing"}))
+        # Do NOT cache a file_missing result: the file may appear on a later run
         return {"sha256": sha256, "status": "missing", "path": str(path)}
 
     result = analyze_driver(path)

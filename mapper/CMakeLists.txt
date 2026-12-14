@@ -23,6 +23,7 @@ add_link_options(/DYNAMICBASE /NXCOMPAT)
 # ----------------------------------------------------------------
 add_library(byovd_mapper STATIC
   src/pe_map.cpp
+  src/stealth.cpp
   src/nt.cpp
   src/make_adapter.cpp
 )
@@ -40,6 +41,12 @@ target_link_libraries(byovd_mapper PUBLIC
 # probe — P8 acceptance test binary
 # ----------------------------------------------------------------
 add_executable(probe ../harness/probe.cpp)
-
 target_link_libraries(probe PRIVATE byovd_mapper)
 target_include_directories(probe PRIVATE src/)
+
+# ----------------------------------------------------------------
+# p6_ioctl_poc — P6 IOCTL discovery binary (run on VM with snapshot)
+# ----------------------------------------------------------------
+add_executable(p6_ioctl_poc ../harness/p6_ioctl_poc.cpp)
+target_link_libraries(p6_ioctl_poc PRIVATE advapi32.lib)
+target_include_directories(p6_ioctl_poc PRIVATE src/)

@@ -1,133 +1,216 @@
-# byovd-map — Runbook
+# RUNBOOK — Repeat Run
 
-## Purpose
-Research pipeline for identifying and validating BYOVD mapper primitives in
-signed, yet vulnerable, kernel drivers.  
-**Non-goals:** anticheat bypass, obfuscation, CVE reporting, commercial distribution.
+Step-by-step instructions for repeating the BYOVD pipeline from scratch on a fresh VM.
+
+**VM rule:** Snapshot before every driver load. No test without a prior snapshot.
 
 ---
 
 ## Prerequisites
 
-| Tool | Min version | Install |
-|------|-------------|---------|
-| Python | 3.12 | `winget install Python.Python.3.12` |
-| CMake | 3.28 | `winget install Kitware.CMake` |
-| WDK | 10.0.26100.0 | Windows 11 24H2 WDK |
-| phnt | pinned commit | clone to `vendor/phnt/` |
-| Hyper-V VM | Windows 11 | test-signing on, no HVCI |
-
-Pin all versions in `tools/versions.txt` after first use.
-
----
-
-## Phase 0 — VM Setup (do once)
-
-1. Create Hyper-V VM named `byovd-test`.
-2. Enable test-signing: `bcdedit /set testsigning on`
-3. Disable HVCI / Memory Integrity in Windows Security.
-4. Take a "clean-baseline" checkpoint.
-5. Enable PowerShell Direct (VM must be on the same Hyper-V host).
-
----
-
-## Phase P0–P2 — Corpus & Filter
+### Host machine
 
 ```powershell
-# Fetch driver corpus
-python pipeline/fetch_corpus.py --sdi-url <URL_TO_SDI_ZIP>
+# Install build toolchain (once per machine)
+winget install Microsoft.VisualStudio.2022.BuildTools
+winget install Kitware.CMake
+winget install Python.Python.3.12
 
-# Filter against LOLDrivers + MSFT blocklist
-python pipeline/filter_blocklist.py \
-    --loldrivers-json path\to\loldrivers.json \
-    --msft-blocklist  path\to\msft_blocklist.txt
+# Install Python packages (all versions pinned in requirements.txt)
+pip install -r requirements.txt
+
+# Install DeepZero
+pip install deepzero==0.5.1
+
+# Install semgrep
+pip install semgrep
 ```
 
-Outputs: `corpus/wu_catalog/candidates.json`
+> **PyGhidra version lock:** `pyghidra` must match Ghidra's minor version.
+> `pyghidra==3.2.0` → Ghidra 12.2 (`C:\tools\ghidra_12.2_PUBLIC`).
+> A mismatch causes silent failures — the stage exits 0 but writes no results.
+> See `patches/deepzero-pyghidra.patch` for the fix applied to DeepZero's
+> `ghidra_decompile.py` and `extract_dispatch.py`.
+
+### VM (Hyper-V, disposable)
+
+- Windows 10/11, 64-bit
+- TestSigning mode **OFF** (we use real signed drivers)
+- Secure Boot: ON
+- WDAC: default policy (see NOTE below for reference test)
+- Take "CLEAN" snapshot before any driver load
 
 ---
 
-## Phase P3–P4 — Static Analysis & Dedup
+## Build
 
 ```powershell
-# Run static analysis (replace deepzero with your tool)
-python pipeline/run_deepzero.py --tool path\to\tool.exe --workers 4
-
-# Deduplicate by driver family
-python pipeline/dedup_families.py
+cd C:\Users\110ha\Desktop\byovd-map\mapper
+cmake -B build -G "Visual Studio 17 2022" -A x64 -DPHNT_DIR=..\vendor\phnt
+cmake --build build --config Release
 ```
 
-Outputs: `corpus/wu_catalog/analysis/*.json`, `corpus/wu_catalog/deduped.json`
+Build products:
+- `build\Release\byovd_mapper.lib`
+- `build\Release\probe.exe`
+- `build\Release\p6_ioctl_poc.exe`
 
----
-
-## Phase P5–P6 — LLM Triage + Adversarial Review (Gate)
-
-For each candidate in `deduped.json`:
-
-1. Fill `triage/prompt_mapper.txt` with driver name, sha256, and analysis JSON.
-2. Send to LLM → save response as `<sha8>_assessment.json`.
-3. Fill `triage/verifier_prompt.txt` with the assessment JSON.
-4. Send to adversarial LLM → save as `<sha8>_review.json`.
-5. **Gate:** only proceed if `revised_verdict == "VIABLE"` and `confidence != "LOW"`.
-
----
-
-## Phase P7 — Write Adapter
-
-1. Create `mapper/src/adapters/<sha8>_<name>.cpp` implementing `byovd::IPrimitive`.
-2. Register it in `byovd::make_adapter()` by SHA-256.
-3. Add the source to `CMakeLists.txt`.
-4. Build:
-   ```powershell
-   cmake -S mapper -B mapper/build -DPHNT_DIR=vendor/phnt
-   cmake --build mapper/build --config Release
-   ```
-
----
-
-## Phase P8 — Acceptance Test (Definition of Done)
-
-**Rule: take a snapshot before every load. No exceptions.**
+Build detector:
 
 ```powershell
-# Full end-to-end run
-.\harness\e2e.ps1 `
-    -DriverPath "corpus\sdi_pack\<target>.sys" `
-    -DriverSha256 "<full sha256>" `
-    -ProbePath "mapper\build\Release\probe.exe"
+cd C:\Users\110ha\Desktop\byovd-map\detector
+cmake -B build -G "Visual Studio 17 2022" -A x64
+cmake --build build --config Release
+# build\Release\scan.exe
 ```
-
-Acceptance criteria (all three must pass):
-
-| Test | Criterion |
-|------|-----------|
-| MZ read | `kread(ntoskrnl_base) == 0x5A4D` |
-| Magic write | Write 0xDEADBEEFCAFEBABE, read back same value |
-| Stability | 10 load/unload cycles, no bugcheck |
-
-Evidence saved to `findings/<sha8>-e2e-<timestamp>/evidence/`.
 
 ---
 
-## Generating a Finding Report
+## DeepZero Pipeline (P3/P4)
 
 ```powershell
-python triage/report.py `
-    --sha8     "<first 8 chars>" `
-    --name     "<driver name>" `
-    --sha256   "<full sha256>" `
-    --assessment "<sha8>_assessment.json" `
-    --review     "<sha8>_review.json"
+cd C:\Users\110ha\Desktop\byovd-map
+
+# Run pipeline (resumes automatically if interrupted)
+python -m deepzero run -p deepzero/pipeline/pipeline.yaml corpus\sdi_pack
+
+# --- MANDATORY GATE after decompile ---
+# Exit 0 = safe to continue. Exit 1 = fix decompile, then rerun with --redo decompile.
+# This prevents semgrep/rank from running on empty decompile results.
+python deepzero\check_pipeline_health.py `
+    --work-dir deepzero\work\byovd-loldrivers\sdi_pack-* `
+    --stage decompile `
+    --min-success-rate 0.9
+
+# If decompile needs a redo (e.g. after a tool fix):
+python -m deepzero run -p deepzero/pipeline/pipeline.yaml --redo decompile corpus\sdi_pack
+# Then re-run the gate above.
 ```
 
-Creates `findings/<sha8>-<name>/README.md` and inserts a row into `db/drivers.sqlite`.
+> **Exit 0 ≠ healthy.** The gate is mandatory after every decompile run.
+> `--redo decompile` cascades to semgrep and rank_by_findings automatically.
 
 ---
 
-## Repo Hygiene
+## P1–P5 Pipeline
 
-- `corpus/sdi_pack/` and `db/` are gitignored — never commit binaries.
-- Each finding gets its own directory under `findings/` with `README.md`,
-  `METHODOLOGY.md`, `poc/`, and `evidence/`.
-- Always restore to the pre-load snapshot after each test session.
+```powershell
+cd C:\Users\110ha\Desktop\byovd-map
+
+# 1. Download LOLDrivers blocklist
+python pipeline\update_blocklist.py
+
+# 2. Static analysis on corpus
+python pipeline\static_analysis.py corpus\
+
+# 3. Filter against blocklist
+python pipeline\filter_blocklist.py
+
+# 4. Signature verification (requires signtool and certutil in PATH)
+.\harness\check_sigs.ps1
+
+# 5. DeepZero analysis on candidates
+python pipeline\run_deepzero.py
+
+# Gate: 8 WHQL loadable candidates present in db/byovd.db
+python db\query.py --gate p5
+```
+
+---
+
+## P6 — IOCTL Discovery (VM)
+
+**On VM (after CLEAN snapshot):**
+
+```powershell
+# Copy p6_ioctl_poc.exe and the target driver to VM
+# Run as Administrator
+.\p6_ioctl_poc.exe <path\to\driver.sys>
+
+# Look for lines containing [MAP HIT] or [VA!]
+# Record confirmed IOCTL codes
+```
+
+Revert VM to CLEAN snapshot after each attempt.
+
+---
+
+## P7–P8 — Mapper Tests (VM)
+
+**On VM (after CLEAN snapshot):**
+
+```powershell
+# From host, invoke via Hyper-V remoting (see harness/e2e.ps1)
+.\harness\e2e.ps1 -VMName "TestVM" -SnapshotName "CLEAN" -DriverPath <path>
+
+# Acceptance criteria (P8):
+#   test_mz_read:   nt!MZ read == 0x5A4D
+#   test_magic:     write/readback 0xDEADBEEFCAFEBABE
+#   stability:      10 cycles without bugcheck
+```
+
+---
+
+## P9 — Stealth (VM)
+
+Enable measures one at a time, verifying P8 after each:
+
+```powershell
+# Individual measure test
+.\harness\e2e.ps1 -Stealth "tag"
+.\harness\e2e.ps1 -Stealth "tag,regpath"
+.\harness\e2e.ps1 -Stealth "tag,regpath,driverobj"
+.\harness\e2e.ps1 -Stealth "tag,regpath,driverobj,cleanup"
+.\harness\e2e.ps1 -Stealth "tag,regpath,driverobj,cleanup,headers"
+.\harness\e2e.ps1 -Stealth "all"
+
+# P9 acceptance checks (manual, on VM after full-stealth run):
+#   sc query <prim-svc>           → SERVICE_STOPPED or not found
+#   \Driver\ enumeration          → no payload object
+#   pool scan via scan.exe        → score ≤ 35
+#   P8 e2e with --stealth=all     → still green
+#   10 cycles, no bugcheck        → pass
+```
+
+---
+
+## P10 — Detector Validation (VM)
+
+**NOTE on iqvw64e.sys (kdmapper reference):**  
+`iqvw64e.sys` (Intel Network Adapter Diagnostic Driver) is on Microsoft's WDAC blocklist in Windows 24H2.  
+To test with kdmapper as reference:  
+- Option A: Use a VM running Windows 10 build ≤ 19045 (blocklist not present).  
+- Option B: Temporarily remove the WDAC policy `Microsoft Windows Driver Policy` on the test VM.  
+  ```powershell
+  # On VM (dangerous — revert snapshot afterwards):
+  Set-RuleOption -FilePath "$env:WinDir\System32\CodeIntegrity\SiPolicy.p7b" -Option 3  # Unsigned System Integrity Policy
+  ```
+
+```powershell
+# 1. True-positive: load kdmapper reference on VM, run detector
+.\detector\scan.ps1 -TruePositive
+
+# 2. True-negative: unload kdmapper, load sc.exe-managed known-good driver
+sc create testdrv binPath= C:\Windows\System32\drivers\<known-good.sys> type= kernel
+sc start testdrv
+.\detector\scan.ps1 -TrueNegative
+sc stop testdrv
+sc delete testdrv
+
+# P10 acceptance:
+#   kdmapper → score ≥ 50, runs 1+2 scores match
+#   sc driver → score < 50, runs 1+2 scores match
+#   Each check produces individual finding with evidence
+```
+
+---
+
+## Final deliverables checklist
+
+- [ ] `mapper/build/Release/probe.exe` — P8 acceptance binary
+- [ ] `db/byovd.db` — driver DB with N confirmed families
+- [ ] `detector/build/Release/scan.exe` — P10 detector
+- [ ] `docs/STEALTH.md` — stealth measure documentation
+- [ ] `docs/METHODOLOGY.md` — per-driver methodology
+- [ ] `docs/RUNBOOK.md` — this file
+- [ ] `evidence/<sha8>_<family>/` — evidence folders per driver

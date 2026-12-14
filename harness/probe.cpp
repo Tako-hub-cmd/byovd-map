@@ -101,8 +101,14 @@ static bool test_magic_write(IPrimitive& prim) {
             si.cb = sizeof(si);
             if (CreateProcessW(nullptr, const_cast<LPWSTR>(args.c_str()),
                                nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
-                WaitForSingleObject(pi.hProcess, 5000);
-                crossproc_ok = (view[1] == MAGIC);
+                DWORD waitRet = WaitForSingleObject(pi.hProcess, 5000);
+                if (waitRet == WAIT_OBJECT_0) {
+                    crossproc_ok = (view[1] == MAGIC);
+                } else {
+                    // Timeout — kill child before freeing shared memory
+                    TerminateProcess(pi.hProcess, 1);
+                    crossproc_ok = false;
+                }
                 CloseHandle(pi.hProcess);
                 CloseHandle(pi.hThread);
             } else {
@@ -149,7 +155,8 @@ static int readback_child(const std::string& sha256, const std::wstring& drv_pat
     if (prim->read_kernel(kva, &val, sizeof(val)))
         view[1] = val;
 
-    prim->unload();
+    // Do NOT call prim->unload() here: parent still owns the driver service.
+    // Unloading here tears down the service while the parent holds the allocation.
     UnmapViewOfFile(view);
     CloseHandle(hMap);
     return 0;

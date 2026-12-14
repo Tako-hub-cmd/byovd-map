@@ -20,3 +20,14 @@ findings/**/*.zip
 findings/**/*.dmp
 corpus/
 *.zip
+
+# DeepZero analysis output (can be GBs of Ghidra data)
+deepzero/work/
+
+# Scratchpad / temp
+*.tmp
+
+# IDE / tool caches
+.cache/
+mapper/build_x64/
+detector/build/

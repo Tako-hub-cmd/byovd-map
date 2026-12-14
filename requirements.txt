@@ -1,0 +1,26 @@
+# byovd-map Python dependencies
+# Pin to exact versions. Update tools/versions.txt when bumping.
+#
+# PyGhidra MUST match Ghidra exactly:
+#   pyghidra==3.2.0  <->  Ghidra 12.2 (C:\tools\ghidra_12.2_PUBLIC)
+# A version mismatch causes silent analysis failures (no error, just empty output).
+# If you upgrade Ghidra, upgrade pyghidra to the same minor version.
+
+# Ghidra Python bridge
+pyghidra==3.2.0
+jpype1==1.8.1
+
+# PE analysis
+pefile==2024.8.26
+lief==1.0.0
+capstone==5.0.9
+
+# Pipeline utilities
+requests==2.34.2
+tqdm==4.70.1
+
+# Semgrep (install separately — large dependency tree)
+# semgrep>=1.90.0
+
+# DeepZero pipeline engine
+# deepzero pinned in tools/versions.txt — install via pip install deepzero==<ver>

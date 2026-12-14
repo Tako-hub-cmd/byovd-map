@@ -45,9 +45,10 @@ public:
     virtual void     free_kernel(uint64_t kva, uint32_t tag = DEFAULT_TAG) = 0;
 
     // --- Execute ---
-    // Call a kernel function at `kva` with no arguments.
+    // Call a kernel function at `kva` with optional args in RCX and RDX.
+    // Maps to Windows x64 __fastcall: arg0 → RCX, arg1 → RDX.
     // Returns false if this adapter has no execute primitive.
-    virtual bool execute_at(uint64_t kva) { return false; }
+    virtual bool execute_at(uint64_t kva, uint64_t rcx = 0, uint64_t rdx = 0) { return false; }
 
     // --- Diagnostics ---
     virtual std::string last_error() const = 0;
