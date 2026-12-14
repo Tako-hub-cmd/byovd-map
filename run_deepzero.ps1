@@ -99,7 +99,11 @@ $effectivePipeline = $Pipeline
 $tempYaml = $null
 
 if ($DryRun -or $PSBoundParameters.ContainsKey('Threshold')) {
-    $tempYaml = Join-Path ([System.IO.Path]::GetTempPath()) "deepzero_calibration_$(Get-Random).yaml"
+    # Write the temp YAML beside the original so that deepzero resolves
+    # pipeline_dir = deepzero\pipeline\, keeping pipeline_dir.parent\processors
+    # = deepzero\processors on the search path.  A %TEMP% path gives a wrong
+    # pipeline_dir and breaks processor resolution.
+    $tempYaml = Join-Path (Split-Path $Pipeline -Parent) "deepzero_calibration_$(Get-Random).yaml"
 
     $overrideList = @()
     if ($DryRun)                                           { $overrideList += "dry_run=true" }
