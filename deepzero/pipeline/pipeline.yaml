@@ -67,7 +67,7 @@ stages:
       strategy: extract_dispatch.py
       max_functions: 60
       max_depth: 4
-      ghidra_install_dir: ${GHIDRA_INSTALL_DIR}
+      ghidra_install_dir: ${GHIDRA_INSTALL_DIR:-C:/tools/ghidra_12.2_PUBLIC}
       java_home: ${JAVA_HOME:-}
 
   # semgrep batch scan
