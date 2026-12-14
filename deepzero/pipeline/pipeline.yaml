@@ -51,8 +51,8 @@ stages:
     processor: sink_filter/sink_filter.py
     config:
       log_matches: false
-      # dry_run: activate on the CLI, never here — a forgotten true silently passes everything:
-      #   python -m deepzero run -p ... --config sink_filter.dry_run=true
+      # dry_run: activate via the wrapper flag, never here — a forgotten true silently passes everything:
+      #   .\run_deepzero.ps1 -Redo sink_filter -DryRun -SkipGate
       # extra_sinks: []  # add project-specific symbols here if needed
 
   # decompile with ghidra

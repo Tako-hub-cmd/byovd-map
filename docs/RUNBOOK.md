@@ -98,9 +98,13 @@ Use `-SkipGate` so a borderline decompile rate does not fail the calibration run
 # Calibration run — threshold 3 (default):
 .\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter -DryRun -SkipGate
 
-# Sweep a different threshold without code changes:
+# Sweep a different threshold (wrapper patches the YAML; original is never changed):
 .\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter -DryRun -Threshold 4 -SkipGate
 ```
+
+The wrapper creates a temporary copy of `pipeline.yaml` with `sink_filter.dry_run=true` and
+`sink_filter.pass_threshold=N` patched in, then deletes it after the run.
+`deepzero run` has no `--config` flag; there is no other way to pass these overrides.
 
 Aggregate cut rates from `state.json`, not log lines.
 Read `sink_score` and `sink_filter_source` per entry for the full picture:

@@ -102,9 +102,8 @@ class SinkFilterConfig:
     # Verbose — log every matched sink name.
     log_matches: bool = False
     # dry_run: pass everything through WITHOUT filtering and log what would
-    # have been filtered.  Activate on the CLI, never in pipeline.yaml:
-    #   .\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter `
-    #       --config sink_filter.dry_run=true
+    # have been filtered.  Activate via the wrapper flag, never in pipeline.yaml:
+    #   .\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter -DryRun -SkipGate
     dry_run: bool = False
 
 
@@ -246,9 +245,9 @@ class SinkFilter(MapProcessor):
       IoCreateDevice + memcpy + RtlCopyMem   = 3  → PASS   (classic write-primitive)
       IoCreateDevice alone                   = 1  → FILTER
 
-    Calibration sweep (no rebuild needed):
-      .\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter `
-          --config sink_filter.dry_run=true [--config sink_filter.pass_threshold=N]
+    Calibration sweep (no rebuild needed — wrapper patches the YAML):
+      .\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter -DryRun -SkipGate
+      .\run_deepzero.ps1 -Target corpus\sdi_pack -Redo sink_filter -DryRun -Threshold 4 -SkipGate
 
     Stage order: loldrivers_filter → sink_filter → decompile
     """
@@ -399,7 +398,8 @@ class SinkFilter(MapProcessor):
                     data={
                         "sink_imports": matched_names,
                         "sink_score": score,
-                        "sink_filter_source": "dry_run_would_filter",
+                        "sink_filter_source": source,          # keep real source for calibration
+                        "sink_dry_run_would_filter": True,     # separate flag
                     }
                 )
             return ProcessorResult.filter(
