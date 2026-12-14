@@ -44,10 +44,18 @@ stages:
   - name: loldrivers_filter
     processor: loldrivers_filter/loldrivers_filter.py
 
+  # prefilter: skip drivers with no mapper-primitive imports (fast PE header scan,
+  # ~1 ms/sample). cuts ~70 % of samples before the expensive Ghidra stage.
+  - name: sink_filter
+    processor: import_filter/import_filter.py
+
   # decompile with ghidra
+  # parallel: 2 — explicit cap for 16 GB VMs (each JVM uses 2-4 GB peak).
+  # raise to 3 only on 32 GB+. adjust _GHIDRA_GB_PER_WORKER in
+  # ghidra_decompile.py to change the auto-fallback instead.
   - name: decompile
     processor: ghidra_decompile/ghidra_decompile.py
-    parallel: 0
+    parallel: 2
     timeout: 600
     config:
       strategy: extract_dispatch.py

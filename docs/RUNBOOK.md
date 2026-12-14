@@ -68,27 +68,34 @@ cmake --build build --config Release
 
 ## DeepZero Pipeline (P3/P4)
 
+> **Always use `run_deepzero.ps1`, never `python -m deepzero run` directly.**
+> The wrapper runs the pipeline and then enforces the decompile health gate
+> automatically — without it, the pipeline exits 0 even with 70 % failure.
+
 ```powershell
 cd C:\Users\110ha\Desktop\byovd-map
 
-# Run pipeline (resumes automatically if interrupted)
-python -m deepzero run -p deepzero/pipeline/pipeline.yaml corpus\sdi_pack
+# Normal run
+.\run_deepzero.ps1 -Target corpus\sdi_pack
 
-# --- MANDATORY GATE after decompile ---
-# Exit 0 = safe to continue. Exit 1 = fix decompile, then rerun with --redo decompile.
-# This prevents semgrep/rank from running on empty decompile results.
-python deepzero\check_pipeline_health.py `
-    --work-dir deepzero\work\byovd-loldrivers\sdi_pack-* `
-    --stage decompile `
-    --min-success-rate 0.9
-
-# If decompile needs a redo (e.g. after a tool fix):
-python -m deepzero run -p deepzero/pipeline/pipeline.yaml --redo decompile corpus\sdi_pack
-# Then re-run the gate above.
+# After a Ghidra/tool fix, cascade from decompile:
+.\run_deepzero.ps1 -Target corpus\sdi_pack -Redo decompile
 ```
 
-> **Exit 0 ≠ healthy.** The gate is mandatory after every decompile run.
-> `--redo decompile` cascades to semgrep and rank_by_findings automatically.
+The wrapper:
+1. Runs `python -m deepzero run`
+2. Finds the work directory automatically
+3. Calls `check_pipeline_health.py --stage decompile --min-success-rate 0.9`
+4. **Exits 1 if the gate fails** — do not proceed to corpus expansion until it exits 0
+
+If you must run `python -m deepzero run` directly (e.g. in background), run the
+gate manually afterwards:
+
+```powershell
+python deepzero\check_pipeline_health.py `
+    --work-dir deepzero\work\byovd-loldrivers\sdi_pack-* `
+    --stage decompile --min-success-rate 0.9
+```
 
 ---
 

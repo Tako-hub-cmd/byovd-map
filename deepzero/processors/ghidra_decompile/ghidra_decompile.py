@@ -20,9 +20,11 @@ from deepzero.engine.stage import (
 log = logging.getLogger("deepzero.processor.ghidra")
 
 # each ghidra headless worker is a separate JVM holding a full program
-# database in memory (roughly this many GiB during analysis). auto worker
-# counts are derived from this so `parallel: 0` cannot exhaust RAM.
-_GHIDRA_GB_PER_WORKER = 4.0
+# database in memory (roughly this many GiB during analysis, peaking higher
+# on complex binaries). auto worker counts are derived from this so that
+# `parallel: 0` cannot exhaust RAM. 6.0 gives 2 workers on 16 GB VMs —
+# pipeline.yaml should still set parallel: 2 explicitly; this is the fallback.
+_GHIDRA_GB_PER_WORKER = 6.0
 _GHIDRA_MAX_AUTO_WORKERS = 16
 
 
