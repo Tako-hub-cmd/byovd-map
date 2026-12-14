@@ -10,6 +10,8 @@ mapper/build/
 payload/build/
 harness/build/
 *.obj *.pdb *.ilk *.exp *.lib *.exe *.sys
+# Exception: confirmed evidence drivers must stay reproducible
+!findings/**/*.sys
 
 # Python
 __pycache__/

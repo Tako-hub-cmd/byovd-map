@@ -50,8 +50,9 @@ stages:
   - name: sink_filter
     processor: sink_filter/sink_filter.py
     config:
-      dry_run: false
       log_matches: false
+      # dry_run: activate on the CLI, never here — a forgotten true silently passes everything:
+      #   python -m deepzero run -p ... --config sink_filter.dry_run=true
       # extra_sinks: []  # add project-specific symbols here if needed
 
   # decompile with ghidra

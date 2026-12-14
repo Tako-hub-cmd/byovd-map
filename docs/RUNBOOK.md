@@ -45,7 +45,12 @@ pip install semgrep
 ## Build
 
 ```powershell
-cd C:\Users\110ha\Desktop\byovd-map\mapper
+cd C:\Users\110ha\Desktop\byovd-map
+
+# Initialise submodule (vendor/phnt) — required on every fresh clone
+git submodule update --init --recursive
+
+cd mapper
 cmake -B build -G "Visual Studio 17 2022" -A x64 -DPHNT_DIR=..\vendor\phnt
 cmake --build build --config Release
 ```
