@@ -340,9 +340,8 @@ def main():
     result["driver_entry_c"] = entry_c
 
     # write DriverEntry decompilation
-    # FIX: Use io.open with utf-8 encoding and unicode() cast for Jython stability
     with io.open(os.path.join(output_dir, "driver_entry.c"), "w", encoding="utf-8") as f:
-        f.write(unicode(entry_c))
+        f.write(entry_c)
 
     # extract device name and symbolic link from strings
     for s in currentProgram.getListing().getDefinedData(True):
@@ -428,9 +427,8 @@ def main():
 
     # write full decompiled payload
     result["dispatch_c"] = dispatch_c
-    # FIX: Use io.open with utf-8 encoding and unicode() cast for Jython stability
     with io.open(os.path.join(output_dir, "dispatch_ioctl.c"), "w", encoding="utf-8") as f:
-        f.write(unicode(dispatch_c))
+        f.write(dispatch_c)
 
     # create ioctls subdirectory
     ioctls_dir = os.path.join(output_dir, "ioctls")
@@ -451,12 +449,12 @@ def main():
         # unicode() cast required: a jython io text stream rejects str, and
         # "..." % int yields str (raising "can't write str to text stream")
         with io.open(os.path.join(ioctls_dir, "0x%08X.c" % code), "w", encoding="utf-8") as f:
-            f.write(unicode("// IOCTL Code: 0x%08X\n" % code))
-            f.write(unicode("// Method: %d\n" % (code & 0x3)))
-            f.write(unicode("// Device Type: 0x%04X\n" % ((code >> 16) & 0xFFFF)))
-            f.write(unicode("// Function: 0x%03X\n" % ((code >> 2) & 0xFFF)))
-            f.write(unicode("// Access: %d\n" % ((code >> 14) & 0x3)))
-            f.write(unicode("// Handler: %s (see ../dispatch_ioctl.c)\n" % result["dispatch_name"]))
+            f.write("// IOCTL Code: 0x%08X\n" % code)
+            f.write("// Method: %d\n" % (code & 0x3))
+            f.write("// Device Type: 0x%04X\n" % ((code >> 16) & 0xFFFF))
+            f.write("// Function: 0x%03X\n" % ((code >> 2) & 0xFFF))
+            f.write("// Access: %d\n" % ((code >> 14) & 0x3))
+            f.write("// Handler: %s (see ../dispatch_ioctl.c)\n" % result["dispatch_name"])
 
     result["success"] = True
     write_result(output_dir, result)
@@ -468,7 +466,7 @@ def write_result(output_dir, result):
     # utf-8 whatever codepage the machine that wrote it happened to default to
     with io.open(os.path.join(output_dir, "ghidra_result.json"), "w", encoding="utf-8") as f:
         data = json.dumps(result, indent=2, default=str, ensure_ascii=False)
-        f.write(unicode(data))
+        f.write(data)
 
 
 if __name__ == "__main__":

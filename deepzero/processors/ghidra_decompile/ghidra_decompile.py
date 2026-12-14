@@ -20,9 +20,11 @@ from deepzero.engine.stage import (
 log = logging.getLogger("deepzero.processor.ghidra")
 
 # each ghidra headless worker is a separate JVM holding a full program
-# database in memory (roughly this many GiB during analysis). auto worker
-# counts are derived from this so `parallel: 0` cannot exhaust RAM.
-_GHIDRA_GB_PER_WORKER = 4.0
+# database in memory (roughly this many GiB during analysis, peaking higher
+# on complex binaries). auto worker counts are derived from this so that
+# `parallel: 0` cannot exhaust RAM. 6.0 gives 2 workers on 16 GB VMs —
+# pipeline.yaml should still set parallel: 2 explicitly; this is the fallback.
+_GHIDRA_GB_PER_WORKER = 6.0
 _GHIDRA_MAX_AUTO_WORKERS = 16
 
 
@@ -270,10 +272,24 @@ class GhidraDecompile(MapProcessor):
         post_script: Path,
         timeout: int,
     ) -> list[str]:
-        analyze_headless = self._find_analyze_headless(ghidra_install_dir)
         project_dir = output_dir / "ghidra_project"
         project_dir.mkdir(parents=True, exist_ok=True)
         project_name = f"dz_{binary_path.stem[:20]}"
+
+        # .py scripts must run via PyGhidra (Python 3 in-process).
+        # analyzeHeadless.bat no longer bundles Jython in Ghidra 11+.
+        if post_script.suffix.lower() == ".py":
+            cmd = [
+                sys.executable, "-m", "pyghidra",
+                "--install-dir", str(ghidra_install_dir),
+                "--project-path", str(project_dir),
+                "--project-name", project_name,
+                str(binary_path),
+                str(post_script),
+            ]
+            return cmd
+
+        analyze_headless = self._find_analyze_headless(ghidra_install_dir)
         cmd = [
             str(analyze_headless),
             str(project_dir),
